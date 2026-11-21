@@ -69,8 +69,14 @@ struct BoardView: View {
                             return true
                         }
                 }
-                Button("New board", systemImage: "plus") { addingBoard = true }
-                    .labelStyle(.iconOnly).buttonStyle(.bordered)
+                Button { addingBoard = true } label: {
+                    Image(systemName: "plus").font(.headline)
+                        .frame(width: 44, height: 44)
+                        .foregroundStyle(.white)
+                        .background(Color.gray.mix(with: .black, by: 0.45))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("New board")
             }
             .padding(.horizontal)
             .padding(.vertical, 8)
@@ -83,10 +89,14 @@ struct BoardView: View {
     @ViewBuilder private func boardButton(_ b: Board) -> some View {
         let selected = b.id == model.activeBoardID, color = Color(hex: b.colorHex)
         switch model.boardBarStyle {
-        case .chips:  // filled pill: board colour when selected, grey otherwise
-            Button { model.activeBoardID = b.id } label: { Text(b.name).lineLimit(1).fixedSize() }
-                .buttonStyle(.borderedProminent)
-                .tint(selected ? color.mix(with: .black, by: 0.3) : .gray.mix(with: .black, by: 0.45))  // white title stays readable on both
+        case .chips:  // square block: board colour when selected, grey otherwise (no system pill shape)
+            Button { model.activeBoardID = b.id } label: {
+                Text(b.name).font(.headline).lineLimit(1).fixedSize()
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14).frame(minHeight: 44)
+                    .background(selected ? color.mix(with: .black, by: 0.3) : Color.gray.mix(with: .black, by: 0.45))
+            }
+            .buttonStyle(.plain)
         case .tabs:  // plain titles with a colour dot; the selected one is bold with a coloured underline
             Button { model.activeBoardID = b.id } label: {
                 VStack(spacing: 4) {
@@ -94,7 +104,7 @@ struct BoardView: View {
                         Circle().fill(color).frame(width: 10, height: 10)
                         Text(b.name).font(.headline).fontWeight(selected ? .bold : .regular).lineLimit(1).fixedSize()
                     }
-                    Capsule().fill(selected ? color : .clear).frame(height: 3)
+                    Rectangle().fill(selected ? color : .clear).frame(height: 3)
                 }
                 .padding(.horizontal, 10).frame(minHeight: 44)
                 .foregroundStyle(.primary)
@@ -106,17 +116,18 @@ struct BoardView: View {
                 Text(b.name).font(.headline).fontWeight(selected ? .bold : .regular).lineLimit(1).fixedSize()
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14).frame(minHeight: 44)
-                    .background(color.mix(with: .black, by: selected ? 0.25 : 0.5), in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary, lineWidth: selected ? 3 : 0))
+                    .background(color.mix(with: .black, by: selected ? 0.25 : 0.5), in: Rectangle())
+                    .overlay(Rectangle().strokeBorder(.primary, lineWidth: selected ? 3 : 0))
             }
             .buttonStyle(.plain)
         }
     }
 }
 
-/// Look of the board buttons above the grid (Defaults > Display).
+/// Look of the board buttons above the grid (Defaults > Display). `chips` is the legacy raw value of the
+/// square style, kept so boards saved with the older setting still open in the same look.
 enum BoardBarStyle: String, CaseIterable, Identifiable {
     case chips, tabs, colors
     var id: String { rawValue }
-    var title: String { switch self { case .chips: "Pills"; case .tabs: "Tabs"; case .colors: "Colours" } }
+    var title: String { switch self { case .chips: "Squares"; case .tabs: "Tabs"; case .colors: "Colours" } }
 }
