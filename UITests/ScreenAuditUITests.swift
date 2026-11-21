@@ -6,7 +6,8 @@ import XCTest
 @MainActor final class ScreenAuditUITests: XCTestCase {
     override func setUp() async throws { continueAfterFailure = true }
 
-    private let glassButtons = ["Pause", "Stop", "Fade out", "Cancel", "Save", "Done"]
+    private let glassButtons = ["Pause", "Stop", "Fade out", "Cancel", "Save", "Done",
+                                "Set In to playhead", "Set Out to playhead", "Undo", "Use for This Button", "Add as New Button"]
 
     private func audit(_ screen: String?, dark: Bool = false, bigText: Bool = false) throws {
         let app = XCUIApplication()

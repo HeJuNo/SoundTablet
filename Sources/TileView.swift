@@ -8,9 +8,10 @@ struct TileView: View {
          ("wand.and.stars", "Automations", hasAutomations), ("arrow.down.right", "Fade out", s.fadeOut > 0)]
     }
 
-    /// mm:ss, rounded down like a player clock.
-    static func clock(_ t: Double) -> String {
-        let n = Int(max(0, t)); return String(format: "%02d:%02d", n / 60, n % 60)
+    /// mm:ss. Elapsed rounds down, remaining rounds up, so the two labels always add up to the length.
+    static func clock(_ t: Double, roundingUp: Bool = false) -> String {
+        let v = max(0, t), n = Int(roundingUp ? v.rounded(.up) : v)
+        return String(format: "%02d:%02d", n / 60, n % 60)
     }
 
     /// Swiping a playing button right / left jumps this far forward / back.
@@ -69,7 +70,7 @@ struct TileView: View {
                         HStack {  // elapsed left, remaining right
                             Text(Self.clock(range.map { pos - $0.lowerBound } ?? 0)).fixedSize()
                             Spacer()
-                            Text("-" + Self.clock(range.map { $0.upperBound - pos } ?? 0)).fixedSize()
+                            Text("-" + Self.clock(range.map { $0.upperBound - pos } ?? 0, roundingUp: true)).fixedSize()
                         }
                         .font(.caption.monospacedDigit())
                         .accessibilityHidden(true)  // decoration: VoiceOver gets the state through the tile's value

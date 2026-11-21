@@ -26,12 +26,15 @@ struct LoopDetectorTests {
         return s
     }
 
+    /// The loop may start on any beat (the best seam decides); it must sit on the 0.5 s beat grid.
+    func onBeat(_ t: Double) -> Bool { abs(t / 0.5 - (t / 0.5).rounded()) * 0.5 < 0.004 }
+
     @Test func detectsTempoAndOffersBarLengthLoops() throws {
         let c = LoopDetector.analyze(samples: clickTrack(bpm: 120, seconds: 17), sampleRate: sr)
         let twoBars = try #require(c.first { $0.bars == 2 })
         #expect(abs((twoBars.bpm ?? 0) - 120) < 1.5)
-        #expect(abs(twoBars.start - 0) < 0.03)
-        #expect(abs(twoBars.end - 4.0) < 0.03)   // 2 bars x 4 beats x 0.5 s
+        #expect(onBeat(twoBars.start))
+        #expect(abs((twoBars.end - twoBars.start) - 4.0) < 0.03)   // 2 bars x 4 beats x 0.5 s
         #expect(c.contains { $0.bars == 1 } && c.contains { $0.bars == 4 })
     }
 
@@ -39,9 +42,19 @@ struct LoopDetectorTests {
         let c = LoopDetector.analyze(samples: clickTrack(bpm: 120, seconds: 17), sampleRate: sr)
         for bars in [1, 2, 4, 8] {
             let l = try #require(c.first { $0.bars == bars })
-            #expect(abs(l.end - Double(bars * 2)) < 0.004, "end of \(bars) bars: \(l.end)")  // 4 beats x 0.5 s per bar
+            #expect(onBeat(l.start) && onBeat(l.end), "boundaries of \(bars) bars: \(l.start)–\(l.end)")
+            #expect(abs((l.end - l.start) - Double(bars * 2)) < 0.004, "length of \(bars) bars: \(l.end - l.start)")
             #expect(l.score > 0.9, "seamless score of \(bars) bars: \(l.score)")
         }
+    }
+
+    @Test func skipsAnIntroThatWouldMakeABadSeam() throws {
+        var s = clickTrack(bpm: 120, seconds: 17)
+        for i in 0..<Int(0.3 * sr) { s[i] = 0.9 * sinf(2 * .pi * 123 * Float(i) / Float(sr)) }  // loud non-matching intro
+        let c = LoopDetector.analyze(samples: s, sampleRate: sr)
+        let twoBars = try #require(c.first { $0.bars == 2 })
+        #expect(twoBars.start > 0.3)                             // loop starts after the crash, at a clean beat
+        #expect(abs((twoBars.end - twoBars.start) - 4.0) < 0.03)  // length stays 2 bars
     }
 
     @Test func splitsAtSilenceIntoSections() {

@@ -4,7 +4,6 @@ import SwiftUI
 struct DefaultsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var choosing = false
     @State private var choosingStudio = false
     @State private var studioResult: String?
 
@@ -20,14 +19,22 @@ struct DefaultsView: View {
                     Stepper("Fade out: \(m.defaults.fadeOut, specifier: "%.1f") s", value: $m.defaults.fadeOut, in: 0...10, step: 0.5)
                 }
                 Section {
-                    Button(model.referenceName ?? "Choose reference file…", systemImage: "waveform") { choosing = true }
-                    if let r = model.referenceDB {
-                        Text("Reference level \(r, specifier: "%.1f") dBFS. Louder tracks are turned down to it; quieter ones are left alone.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                        Button("Match all tracks", systemImage: "speaker.wave.2") { Task { await model.normalizeAll(true) } }
-                        Button("Remove reference", role: .destructive) { model.clearReference() }
+                    Button("Scan library and match volume", systemImage: "waveform.badge.magnifyingglass") {
+                        Task { await model.scanLibrary() }
                     }
-                } header: { Text("Loudness reference") }
+                    .disabled(model.loudnessProgress != nil || model.boards.isEmpty)
+                    if let p = model.loudnessProgress {
+                        ProgressView(value: Double(p.done), total: Double(max(p.total, 1))) {
+                            Text("Measuring \(p.done + 1) of \(p.total)…")
+                        }
+                    } else if model.referenceDB != nil {
+                        Text("Every button plays at the same volume; the quietest button sets the level. New buttons join automatically. Scan again after deleting files.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        Text("Measures every button and turns each one to the volume of all the others. New buttons join automatically.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                } header: { Text("Volume matching") }
                 Section("Display") {
                     VStack(alignment: .leading) {
                         HStack { Text("Button size"); Spacer(); Text("\(Int(m.tileMinWidth)) pt").foregroundStyle(.secondary).monospacedDigit() }
@@ -53,9 +60,6 @@ struct DefaultsView: View {
                         .disabled(model.isSyncing)
                     Text(model.syncStatus).font(.footnote).foregroundStyle(.secondary)
                 }
-            }
-            .fileImporter(isPresented: $choosing, allowedContentTypes: [.audio]) { result in
-                if case .success(let url) = result { Task { await model.setReference(url) } }
             }
             .fileImporter(isPresented: $choosingStudio, allowedContentTypes: [.folder]) { result in
                 if case .success(let url) = result { studioResult = "Importing…"; Task { studioResult = await model.importSoundboardStudio(url) } }

@@ -230,24 +230,19 @@ struct AudioEditorView: View {
     // MARK: in / out
 
     private func inOut(inT: Double, outT: Double, duration: Double) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 12) {
             Stepper(value: Binding(get: { inT }, set: { v in nudgeTo(inT: v) }), in: 0...max(0, outT - 0.001), step: step) {
                 HStack { Text("In").fontWeight(.semibold); Text(LoopDetector.clock(inT)).monospacedDigit() }
             }
             Stepper(value: Binding(get: { outT }, set: { v in nudgeTo(outT: v) }), in: min(duration, inT + 0.001)...duration, step: step) {
                 HStack { Text("Out").fontWeight(.semibold); Text(LoopDetector.clock(outT)).monospacedDigit() }
             }
-            HStack {
-                Button("Set In") { Task { await commit(inT: position, snapping: snap) } }
-                    .accessibilityLabel("Set In to playhead")
-                Button("Set Out") { Task { await commit(outT: position, snapping: snap) } }
-                    .accessibilityLabel("Set Out to playhead")
-                Button("Undo", systemImage: "arrow.uturn.backward") { undo() }
-                    .disabled(undoStack.isEmpty)
-                Spacer()
-                Text("Length \(LoopDetector.clock(outT - inT))").font(.footnote).foregroundStyle(.secondary)
+            Text("Length \(LoopDetector.clock(outT - inT))").font(.footnote).foregroundStyle(.secondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { editActions }
+                VStack(spacing: 10) { editActions }
             }
-            .buttonStyle(.bordered).controlSize(.small)
+            .buttonStyle(.glass).controlSize(.large).labelStyle(.titleAndIcon)
             HStack {
                 Picker("Step", selection: $step) { ForEach(steps, id: \.value) { Text($0.label).tag($0.value) } }
                     .pickerStyle(.menu)
@@ -255,6 +250,16 @@ struct AudioEditorView: View {
                 Toggle("Snap", isOn: $snap).fixedSize().accessibilityLabel("Snap to zero crossings")
             }
         }
+    }
+
+    /// Which marker the playhead moves: In points right, Out points left, both into the playhead between them.
+    @ViewBuilder private var editActions: some View {
+        Button("In", systemImage: "arrow.right.to.line") { Task { await commit(inT: position, snapping: snap) } }
+            .accessibilityLabel("Set In to playhead")
+        Button("Out", systemImage: "arrow.left.to.line") { Task { await commit(outT: position, snapping: snap) } }
+            .accessibilityLabel("Set Out to playhead")
+        Button("Undo", systemImage: "arrow.uturn.backward") { undo() }
+            .disabled(undoStack.isEmpty)
     }
 
     // MARK: actions

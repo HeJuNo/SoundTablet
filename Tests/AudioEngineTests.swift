@@ -128,6 +128,46 @@ func makeTone(seconds: Double = 1, amplitude: Float = 0.5) throws -> URL {
         #expect(log.events.last == .stopped(t.id))
     }
 
+    @Test func crossfadedLoopHidesTheSeamAndKeepsTheLength() throws {
+        let url = try makeTone(seconds: 2)
+        let file = try AVAudioFile(forReading: url)
+        let range = 0.13...1.37
+        let buf = try #require(AudioEngine.crossfadedLoop(file: file, range: range))
+        let sr = file.processingFormat.sampleRate
+        let total = Int(((range.upperBound - range.lowerBound) * sr).rounded())
+        let fade = Int(0.03 * sr)
+        #expect(Int(buf.frameLength) == total - fade)
+
+        // Read the same range from the file for reference.
+        file.framePosition = AVAudioFramePosition(range.lowerBound * sr)
+        let src = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(total))!
+        try file.read(into: src, frameCount: AVAudioFrameCount(total))
+
+        let out = buf.floatChannelData![0], input = src.floatChannelData![0]
+        // The buffer starts one sample after its own end (no repeated tail), so the wrap is continuous.
+        #expect(abs(out[0] - input[total - fade]) < 0.0001)
+        #expect(abs(out[Int(buf.frameLength) - 1] - input[total - fade - 1]) < 0.0001)
+        #expect(abs(Double(out[0]) - Double(out[Int(buf.frameLength) - 1])) < 0.1)  // one sine step, not a jump
+        // After the crossfade the audio is the untouched head again.
+        #expect(abs(out[fade] - input[fade]) < 0.0001)
+        #expect(abs(out[fade - 1] - input[fade - 1]) < 0.02)  // last blend step lands on the head
+    }
+
+    @Test func loopWithBufferedSeamKeepsPlaying() async throws {
+        let (e, log) = makeEngine(); var t = track(loop: true)
+        t.settings.trimIn = 0.1; t.settings.trimOut = 0.9
+        try e.load(t, url: try makeTone(seconds: 2))
+        e.play(t.id)
+        try e.renderOffline(seconds: 3)
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(e.isPlaying(t.id))
+        #expect(log.events == [.started(t.id)])
+        let p = try #require(e.position(t.id))
+        #expect(p >= 0.1 && p < 0.9)
+        e.stop(t.id)
+        #expect(log.events.last == .stopped(t.id))
+    }
+
     func interruption(_ type: AVAudioSession.InterruptionType) {
         NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: nil,
                                         userInfo: [AVAudioSessionInterruptionTypeKey: type.rawValue])

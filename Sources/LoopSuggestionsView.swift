@@ -35,37 +35,52 @@ struct LoopSuggestionsView: View {
 
     private var list: some View {
         List(candidates) { c in
-            HStack(spacing: 12) {
+            HStack(spacing: 4) {
                 Button { toggle(c) } label: {
-                    Image(systemName: selected.contains(c.id) ? "checkmark.circle.fill" : "circle")
-                        .font(.title2).foregroundStyle(selected.contains(c.id) ? Color.accentColor : .secondary)
+                    HStack(spacing: 12) {
+                        Image(systemName: selected.contains(c.id) ? "checkmark.circle.fill" : "circle")
+                            .font(.title2).foregroundStyle(selected.contains(c.id) ? Color.accentColor : .secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(c.title).font(.body).foregroundStyle(.primary)
+                            Text(c.detail).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).frame(minWidth: 44, minHeight: 44)
+                .buttonStyle(.plain)
                 .accessibilityLabel("Select \(c.title)").accessibilityAddTraits(selected.contains(c.id) ? .isSelected : [])
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(c.title).font(.body)
-                    Text(c.detail).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
                 Button(auditioning == c.id ? "Stop" : "Listen", systemImage: auditioning == c.id ? "stop.circle.fill" : "speaker.wave.2.circle.fill") {
                     audition(c)
                 }
-                .labelStyle(.iconOnly).font(.title2).buttonStyle(.plain).frame(minWidth: 44, minHeight: 44)
+                .labelStyle(.iconOnly).font(.title2).buttonStyle(.plain).frame(width: 44, height: 44)
+                .accessibilityLabel(auditioning == c.id ? "Stop listening" : "Listen to \(c.title)")
             }
+            .frame(minHeight: 44)
         }
         .listStyle(.plain)
     }
 
     private var actions: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
             Text(selected.isEmpty ? "Select one or more loops. Tap the speaker to listen first." : "\(selected.count) selected")
                 .font(.footnote).foregroundStyle(.secondary)
-            Button("Use for this button") { useOne() }
-                .buttonStyle(.bordered).disabled(selected.count != 1)
-            Button(selected.count > 1 ? "Add \(selected.count) new buttons" : "Add as new button") { addNew() }
-                .buttonStyle(.borderedProminent).disabled(selected.isEmpty)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { actionButtons }
+                VStack(spacing: 10) { actionButtons }
+            }
+            .buttonStyle(.glass).controlSize(.large).labelStyle(.titleAndIcon)
         }
-        .controlSize(.large).frame(maxWidth: .infinity).padding().background(.bar)
+        .frame(maxWidth: .infinity).padding().background(.bar)
+    }
+
+    @ViewBuilder private var actionButtons: some View {
+        Button("Use for This Button") { useOne() }
+            .buttonStyle(.glass)
+            .disabled(selected.count != 1)
+        Button(selected.count > 1 ? "Add \(selected.count) New Buttons" : "Add as New Button") { addNew() }
+            .buttonStyle(.glassProminent)
+            .disabled(selected.isEmpty)
     }
 
     private func toggle(_ c: LoopCandidate) {

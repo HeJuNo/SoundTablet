@@ -39,7 +39,7 @@ import Testing
 
     @Test func importCopiesAudioIntoNewBoards() async throws {
         let store = try LocalBoardStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
-        let m = AppModel(store: store, manualRendering: true)
+        let m = AppModel(store: store, manualRendering: true, userDefaults: UserDefaults(suiteName: UUID().uuidString)!)
         await m.addBoard(name: "Existing")
         let msg = await m.importSoundboardStudio(try makeFolder())
         #expect(m.boards.map(\.name) == ["Existing", "Intro", "Songs"] && m.boards.map(\.sortIndex) == [0, 1, 2])

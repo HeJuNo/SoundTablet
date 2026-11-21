@@ -137,23 +137,83 @@ enum LoopDetector {
             }
             k += 1
         }
-        let startHop = max(0, t0)
         let w = Int(0.04 * sr)
+        // Every beat is a possible loop start: intros, pickups and fades often make the first beat a bad seam.
+        var starts: [Double] = []
+        var beatIndex = 0
+        while true {
+            let raw = t0 + Double(beatIndex) * period
+            guard (raw + 4 * period) * Double(hop) + Double(w) < Double(s.count) else { break }
+            let h = max(0, raw)  // the fitted first beat can sit a few ms before the file start
+            if h != starts.last { starts.append(h) }
+            beatIndex += 1
+        }
+        guard !starts.isEmpty else { return [] }
         var out: [LoopCandidate] = []
         for bars in [1, 2, 4, 8] {
-            let endHop = startHop + Double(bars * 4) * period
-            var a = refineOnset(s, Int(startHop * Double(hop)), radius: hop * 3 / 2)
-            var b = refineOnset(s, Int(endHop * Double(hop)), radius: hop * 3 / 2)
-            guard b + w <= s.count, b > a else { continue }
-            a = ZeroCrossing.nearest(in: s, to: a, radius: Int(0.005 * sr))
-            b = bestSeam(s, a, near: b, radius: Int(0.005 * sr), w)
-            let sim = similarity(s, a, b, w)
-            let st = Double(a) / sr, en = Double(b) / sr
+            let barHops = Double(bars * 4) * period
+            var ranked: [(score: Double, a: Int, b: Int)] = []
+            for h in starts {
+                // Snap both boundaries to their attack before comparing: the beat grid is off by a few ms and
+                // similarity is phase-sensitive, so an unsnapped window can score the right start badly.
+                let a0 = refineOnset(s, Int((h * Double(hop)).rounded()), radius: hop)
+                let b0 = refineOnset(s, Int(((h + barHops) * Double(hop)).rounded()), radius: hop)
+                guard a0 >= 0, b0 + w < s.count, b0 > a0 else { continue }
+                let sc = 0.75 * envelopeSimilarity(s, a0, b0, w) + 0.25 * continuity(s, a0, b0, w)
+                ranked.append((sc, a0, b0))
+            }
+            // Refine the three best starts to an exact seam and take the winner; one coarse guess can be misled.
+            var best: (score: Double, a: Int, b: Int)? = nil
+            let top = ranked.sorted {
+                abs($0.score - $1.score) < 1e-6 ? $0.a < $1.a : $0.score > $1.score
+            }.prefix(3)
+            for cand in top {
+                let a = ZeroCrossing.nearest(in: s, to: refineOnset(s, cand.a, radius: hop * 3 / 2), radius: Int(0.005 * sr))
+                let b = bestSeam(s, a, near: refineOnset(s, cand.b, radius: hop * 3 / 2), radius: Int(0.005 * sr), w)
+                guard b > a else { continue }
+                let sim = similarity(s, a, b, w)
+                let score = 0.75 * sim + 0.25 * continuity(s, a, b, w)
+                if best == nil || score > best!.score + 1e-6
+                    || (abs(score - best!.score) <= 1e-6 && a < best!.a) { best = (score, a, b) }
+            }
+            guard let best else { continue }
+            let st = Double(best.a) / sr, en = Double(best.b) / sr
             out.append(LoopCandidate(title: "\(bars) \(bars == 1 ? "bar" : "bars") · \(Int((60 / (period * hopSec)).rounded())) BPM",
-                                     detail: "\(clock(st))–\(clock(en)) · seamless \(Int(sim * 100)) %",
-                                     start: st, end: en, bpm: 60 / (period * hopSec), bars: bars, score: sim))
+                                     detail: "\(clock(st))–\(clock(en)) · seamless \(Int(best.score * 100)) %",
+                                     start: st, end: en, bpm: 60 / (period * hopSec), bars: bars, score: best.score))
         }
         return out
+    }
+
+    /// 0...1 similarity of the loudness envelopes of the two 40 ms windows, phase-insensitive: the coarse search
+    /// must compare hundreds of starts, and raw waveform similarity would favour a start only because its beat
+    /// happened to land closer to a zero crossing. The final three are compared sample-accurately below.
+    private static func envelopeSimilarity(_ s: [Float], _ a: Int, _ b: Int, _ w: Int) -> Double {
+        let steps = 8, size = max(1, w / steps)
+        var ea = [Double](repeating: 0, count: steps), eb = ea
+        for k in 0..<steps {
+            let lo = k * size, hi = k == steps - 1 ? w : (k + 1) * size
+            for i in lo..<hi {
+                ea[k] += Double(s[a + i] * s[a + i])
+                eb[k] += Double(s[b + i] * s[b + i])
+            }
+        }
+        var dot = 0.0, na = 0.0, nb = 0.0
+        for k in 0..<steps { dot += ea[k] * eb[k]; na += ea[k] * ea[k]; nb += eb[k] * eb[k] }
+        let d = (na * nb).squareRoot()
+        return d > 0 ? (dot / d + 1) / 2 : 0.5
+    }
+
+    /// 0...1: how close the energy just before the loop end is to the energy just before its start, so the jump
+    /// back does not make a loud-to-quiet step. 1 when there is no room before the start (nothing to compare).
+    private static func continuity(_ s: [Float], _ a: Int, _ b: Int, _ w: Int) -> Double {
+        guard a >= w, b >= w else { return 1 }
+        var ea: Float = 0, eb: Float = 0
+        for i in (a - w)..<a { ea += s[i] * s[i] }
+        for i in (b - w)..<b { eb += s[i] * s[i] }
+        if ea <= 0, eb <= 0 { return 1 }       // both sides silent: no loud-to-quiet step
+        guard ea > 0, eb > 0 else { return 0 }
+        return Double((min(ea, eb) / max(ea, eb)).squareRoot())
     }
 
     /// The analysis grid is one hop (~11 ms) wide. If a clear attack lies within `radius` samples of `index` (quiet
@@ -206,6 +266,7 @@ enum LoopDetector {
         let w = Int(0.04 * sr)
         return regions.prefix(8).enumerated().map { k, r in
             var a = r.0 * hop, b = min((r.1 + 1) * hop, s.count - 1)
+            a = refineOnset(s, a, radius: hop)
             a = ZeroCrossing.nearest(in: s, to: a, radius: Int(0.005 * sr))
             b = ZeroCrossing.nearest(in: s, to: b, radius: Int(0.005 * sr))
             let st = Double(a) / sr, en = Double(b) / sr

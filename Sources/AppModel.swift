@@ -47,9 +47,9 @@ struct SyncConfig: Sendable {
     var transportStyle: TransportStyle = .toolbar {
         didSet { userDefaults.set(transportStyle.rawValue, forKey: "transportStyle") }
     }
-    /// Loudness (dBFS) of the reference file chosen in Defaults; persisted in UserDefaults.
+    /// Loudness (dBFS) all buttons are matched to: the median of the library scan; persisted in UserDefaults.
     private(set) var referenceDB: Double?
-    private(set) var referenceName: String?
+    private(set) var loudnessProgress: (done: Int, total: Int)?
     var lastError: String?
     var editingTrackID: Track.ID?
     var editingBoardID: Board.ID?
@@ -75,7 +75,13 @@ struct SyncConfig: Sendable {
         if let b = userDefaults.string(forKey: "boardBarStyle").flatMap(BoardBarStyle.init(rawValue:)) { boardBarStyle = b }
         if let t = userDefaults.string(forKey: "transportStyle").flatMap(TransportStyle.init(rawValue:)) { transportStyle = t }
         if let r = userDefaults.object(forKey: "referenceDB") as? Double {
-            referenceDB = r; referenceName = userDefaults.string(forKey: "referenceName"); engine.referenceDB = r
+            referenceDB = r; engine.referenceDB = r
+        }
+        // The old reference was a user-chosen file with RMS values; drop it once and let the library scan take over.
+        if userDefaults.integer(forKey: "loudnessVersion") < 2 {
+            referenceDB = nil; engine.referenceDB = nil
+            userDefaults.removeObject(forKey: "referenceDB")
+            userDefaults.set(2, forKey: "loudnessVersion")
         }
     }
 
@@ -92,9 +98,27 @@ struct SyncConfig: Sendable {
     private func register(_ t: Track, in board: Board.ID) async {
         if let url = try? await store.audioURL(board: board, fileName: t.fileName), (try? engine.load(t, url: url)) != nil {
             unavailable.remove(t.id)
+            await measureMissing(t, in: board, url: url)
         } else {
             unavailable.insert(t.id)
         }
+    }
+
+    /// A new button joins the library's reference loudness automatically once a scan has set one.
+    private func measureMissing(_ t: Track, in board: Board.ID, url: URL) async {
+        guard referenceDB != nil, t.settings.loudnessDB == nil || t.settings.peakDB == nil,
+              let m = try? await measureLoudness(url: url), var cur = track(t.id) else { return }
+        cur.settings.loudnessDB = m.loudnessDB
+        cur.settings.peakDB = m.peakDB
+        cur.settings.normalize = true
+        // A quieter new button lowers the whole library's level, so it can join without being peak-limited.
+        if let ref = referenceDB, m.loudnessDB < ref {
+            referenceDB = m.loudnessDB
+            engine.referenceDB = m.loudnessDB
+            userDefaults.set(m.loudnessDB, forKey: "referenceDB")
+            for b in boards { for other in b.tracks { engine.applySettings(other) } }
+        }
+        if let bid = apply(cur) { await persist(bid) }
     }
 
     private func persist(_ id: Board.ID) async {
@@ -224,7 +248,9 @@ struct SyncConfig: Sendable {
     private func apply(_ track: Track) -> Board.ID? {
         guard let bid = boardID(of: track.id), let bi = boards.firstIndex(where: { $0.id == bid }),
               let ti = boards[bi].tracks.firstIndex(where: { $0.id == track.id }) else { return nil }
+        let old = boards[bi].tracks[ti]
         boards[bi].tracks[ti] = track
+        if old.settings != track.settings { engine.applySettings(track) }  // volume slider must be heard while playing
         return bid
     }
 
@@ -247,37 +273,51 @@ struct SyncConfig: Sendable {
         Task { await settle(id, bid) }
     }
 
-    /// Measures the chosen file and keeps only its loudness (the file itself is not stored).
-    func setReference(_ url: URL) async {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        do {
-            let db = try await loudnessDB(url: url)
-            referenceDB = db; referenceName = url.lastPathComponent; engine.referenceDB = db
-            userDefaults.set(db, forKey: "referenceDB"); userDefaults.set(url.lastPathComponent, forKey: "referenceName")
-        } catch { lastError = error.localizedDescription }
+    /// First launch with a library: scan once, so "same volume for every button" is the default, not a setting.
+    func ensureVolumeMatch() async {
+        guard referenceDB == nil, boards.contains(where: { !$0.tracks.isEmpty }) else { return }
+        await scanLibrary()
     }
 
-    func clearReference() {
-        referenceDB = nil; referenceName = nil; engine.referenceDB = nil
-        userDefaults.removeObject(forKey: "referenceDB"); userDefaults.removeObject(forKey: "referenceName")
-    }
-
-    /// Turning on measures the track once (cached in its settings); applies from the next play.
-    func setNormalize(_ id: Track.ID, _ on: Bool) async {
-        guard var t = track(id) else { return }
-        if on, t.settings.loudnessDB == nil {
-            guard let url = await audioURL(for: id), let db = try? await loudnessDB(url: url) else {
-                lastError = "Could not measure this track's loudness"; return
-            }
-            t.settings.loudnessDB = db
+    /// Measures every audio file in the library once, then turns every button to the library median loudness.
+    /// Shared files are measured once (buttons made from the same excerpt share one file).
+    func scanLibrary() async {
+        guard loudnessProgress == nil else { return }
+        var files: [String: (board: Board.ID, name: String)] = [:]
+        for b in boards { for t in b.tracks { files["\(b.id)/\(t.fileName)"] = (b.id, t.fileName) } }
+        let all = Array(files)
+        guard !all.isEmpty else { lastError = "No audio to measure"; return }
+        loudnessProgress = (0, all.count)
+        defer { loudnessProgress = nil }
+        var measured: [String: LoudnessMeasurement] = [:]
+        for (i, entry) in all.enumerated() {
+            loudnessProgress = (i, all.count)
+            guard let url = try? await store.audioURL(board: entry.value.board, fileName: entry.value.name),
+                  let m = try? await measureLoudness(url: url) else { continue }
+            measured[entry.key] = m
         }
-        t.settings.normalize = on
-        await update(t)
-    }
-
-    func normalizeAll(_ on: Bool) async {
-        for id in boards.flatMap(\.tracks).map(\.id) { await setNormalize(id, on) }
+        guard let reference = referenceLoudness(measured.values.map(\.loudnessDB)) else {
+            lastError = "No audio could be measured"
+            return
+        }
+        referenceDB = reference
+        engine.referenceDB = reference
+        userDefaults.set(reference, forKey: "referenceDB")
+        for bi in boards.indices {
+            for ti in boards[bi].tracks.indices {
+                if let m = measured["\(boards[bi].id)/\(boards[bi].tracks[ti].fileName)"] {
+                    boards[bi].tracks[ti].settings.loudnessDB = m.loudnessDB
+                    boards[bi].tracks[ti].settings.peakDB = m.peakDB
+                    boards[bi].tracks[ti].settings.normalize = true
+                } else {  // unreadable or missing file: never keep a value that might be from an older measurement
+                    boards[bi].tracks[ti].settings.loudnessDB = nil
+                    boards[bi].tracks[ti].settings.peakDB = nil
+                    boards[bi].tracks[ti].settings.normalize = false
+                }
+                engine.applySettings(boards[bi].tracks[ti])
+            }
+            await persist(boards[bi].id)
+        }
     }
 
     func audioURL(for id: Track.ID, imageFile: Bool = false) async -> URL? {

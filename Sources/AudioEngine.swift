@@ -15,13 +15,21 @@ private final class LevelStore: @unchecked Sendable {
 
     private final class Voice: @unchecked Sendable {
         let node = AVAudioPlayerNode()
+        let eq = AVAudioUnitEQ(numberOfBands: 0)   // loudness gain, can boost where node.volume cannot
         var offset: Double          // file time where the current schedule started
         var epoch = 0               // bumped on seek/stop so stale completions are ignored
         var fadeTask: Task<Void, Never>?
         var paused = false          // paused by a tap: voice is kept so the next tap can continue
         var pausedAt: Double?       // file time at the pause (playerTime is not reliable on a paused node)
+        var loopBuffer: AVAudioPCMBuffer?  // crossfaded loop, longer loops fall back to file segments
+        var loopLength: Double?            // audible loop length of loopBuffer (crossfade is shorter than the trim)
         init(offset: Double) { self.offset = offset }
     }
+
+    /// 30 ms crossfade across the loop seam: enough to hide boundary and phase errors, too short to smear rhythm.
+    private static let loopCrossfade = 0.03
+    /// Longer loops would hold too much audio in memory; those use file segments (possible seam click).
+    private static let maxBufferedLoop = 20.0
 
     private let engine = AVAudioEngine()
     private let onEvent: @MainActor (PlaybackEvent) -> Void
@@ -77,6 +85,16 @@ private final class LevelStore: @unchecked Sendable {
         let f = try AVAudioFile(forReading: url)
         loaded[track.id] = Loaded(track: track, url: url, sampleRate: f.processingFormat.sampleRate,
                                   duration: Double(f.length) / f.processingFormat.sampleRate)
+        applySettings(track)
+    }
+
+    /// Refreshes a playing voice after an edit, so the volume slider and a new loudness gain are heard immediately.
+    func applySettings(_ track: Track) {
+        guard loaded[track.id] != nil else { return }
+        loaded[track.id]?.track = track
+        guard let v = voices[track.id] else { return }
+        v.eq.globalGain = normalizationDB(track.settings)
+        if !v.paused, v.fadeTask == nil { v.node.volume = track.settings.volume }
     }
 
     func duration(_ id: Track.ID) -> Double? { loaded[id]?.duration }
@@ -102,9 +120,12 @@ private final class LevelStore: @unchecked Sendable {
         let start = from.flatMap { range.contains($0) && $0 < range.upperBound - 0.01 ? $0 : nil } ?? range.lowerBound
 
         let v = Voice(offset: start)
+        v.eq.globalGain = normalizationDB(s)
         engine.attach(v.node)
-        engine.connect(v.node, to: engine.mainMixerNode, format: file.processingFormat)
-        v.node.volume = s.fadeIn > 0 ? 0 : s.volume * gain(s)
+        engine.attach(v.eq)
+        engine.connect(v.node, to: v.eq, format: file.processingFormat)
+        engine.connect(v.eq, to: engine.mainMixerNode, format: file.processingFormat)
+        v.node.volume = s.fadeIn > 0 ? 0 : s.volume
         v.node.installTap(onBus: 0, bufferSize: 1024, format: nil) { @Sendable [levels] buf, _ in
             guard let ch = buf.floatChannelData?[0], buf.frameLength > 0 else { return }
             var sum: Float = 0
@@ -112,11 +133,19 @@ private final class LevelStore: @unchecked Sendable {
             levels.set(id, min(1, (sum / Float(buf.frameLength)).squareRoot() * 2))
         }
         voices[id] = v
-        schedule(id, v, file: file, from: start, range: range, loop: s.loop, copies: s.loop ? 2 : 1)
+        if s.loop, start == range.lowerBound, range.upperBound - range.lowerBound <= Self.maxBufferedLoop,
+           let loop = Self.crossfadedLoop(file: file, range: range) {
+            v.loopBuffer = loop
+            v.loopLength = Double(loop.frameLength) / loop.format.sampleRate
+            scheduleLoop(id, v, copies: 2)
+        } else {
+            schedule(id, v, file: file, from: start, range: range, loop: s.loop, copies: s.loop ? 2 : 1)
+        }
         if !engine.isRunning { try? startEngine() }
         guard engine.isRunning else {  // e.g. during a call: node.play() would raise an ObjC exception and kill the app
             v.node.removeTap(onBus: 0)
             engine.detach(v.node)
+            engine.detach(v.eq)
             voices[id] = nil
             levels.clear(id)
             return
@@ -124,7 +153,7 @@ private final class LevelStore: @unchecked Sendable {
         v.node.play()
         onEvent(.started(id))
 
-        if s.fadeIn > 0 { fade(v, to: s.volume * gain(s), over: s.fadeIn) }
+        if s.fadeIn > 0 { fade(v, to: s.volume, over: s.fadeIn) }
         if !s.loop { scheduleFadeOut(v, fadeOut: s.fadeOut, remaining: range.upperBound - start) }
     }
 
@@ -163,12 +192,70 @@ private final class LevelStore: @unchecked Sendable {
         }
     }
 
+    /// Keeps one crossfaded loop buffer queued ahead; the buffer itself makes the seam gapless and click-free.
+    private func scheduleLoop(_ id: Track.ID, _ v: Voice, copies: Int) {
+        guard let buf = v.loopBuffer else { return }
+        let epoch = v.epoch
+        for _ in 0..<copies {
+            v.node.scheduleBuffer(buf, at: nil, options: [],
+                                  completionCallbackType: manualRendering ? .dataConsumed : .dataPlayedBack) { @Sendable [weak self, weak v] _ in
+                Task { @MainActor in
+                    guard let self, let v, let cur = self.voices[id], cur === v, cur.epoch == epoch else { return }
+                    self.scheduleLoop(id, v, copies: 1)
+                }
+            }
+        }
+    }
+
+    /// Reads the trimmed range and moves the seam into the first 30 ms: the tail fades into the head, and the last
+    /// sample of the buffer flows straight into its first sample. Linear fades: the sum never exceeds the source peak.
+    static func crossfadedLoop(file: AVAudioFile, range: ClosedRange<Double>) -> AVAudioPCMBuffer? {  // internal for tests
+        let fmt = file.processingFormat, sr = fmt.sampleRate
+        let first = AVAudioFramePosition((range.lowerBound * sr).rounded())
+        let end = AVAudioFramePosition((range.upperBound * sr).rounded())
+        let len = Int(end - first)
+        let fade = min(Int(loopCrossfade * sr), len / 2)
+        let outLen = len - fade
+        guard len > 2, outLen > 0,
+              let src = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(len)),
+              let out = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(outLen)) else { return nil }
+        // AVAudioFile.read returns fewer frames than asked for near chunk boundaries, so fill the range in a loop.
+        file.framePosition = first
+        guard let chunk = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 16384) else { return nil }
+        var got = 0
+        while got < len {
+            let want = min(16384, len - got)
+            guard (try? file.read(into: chunk, frameCount: AVAudioFrameCount(want))) != nil, chunk.frameLength > 0 else { return nil }
+            let n = Int(chunk.frameLength)
+            for c in 0..<Int(fmt.channelCount) {
+                src.floatChannelData![c].advanced(by: got).update(from: chunk.floatChannelData![c], count: n)
+            }
+            got += n
+        }
+        src.frameLength = AVAudioFrameCount(len)
+        guard let channels = src.floatChannelData else { return nil }
+        out.frameLength = AVAudioFrameCount(outLen)
+        for c in 0..<Int(fmt.channelCount) {
+            for i in 0..<outLen {
+                if i < fade {
+                    let t = Float(i) / Float(fade)
+                    out.floatChannelData![c][i] = channels[c][len - fade + i] * (1 - t) + channels[c][i] * t
+                } else {
+                    out.floatChannelData![c][i] = channels[c][i]
+                }
+            }
+        }
+        return out
+    }
+
     private func finish(_ id: Track.ID, _ v: Voice, event: PlaybackEvent?) {
         v.epoch += 1
         v.fadeTask?.cancel()
+        v.loopBuffer = nil
         v.node.removeTap(onBus: 0)
         v.node.stop()
         engine.detach(v.node)
+        engine.detach(v.eq)
         voices[id] = nil
         levels.clear(id)
         if let event { onEvent(event) }
@@ -178,7 +265,7 @@ private final class LevelStore: @unchecked Sendable {
     func pause(_ id: Track.ID) {
         guard let v = voices[id], !v.paused else { return }
         v.paused = true
-        v.fadeTask?.cancel()
+        v.fadeTask?.cancel(); v.fadeTask = nil
         onEvent(.stopped(id))
         let out = loaded[id]?.track.settings.fadeOut ?? 0
         let freeze: @MainActor () -> Void = { [weak self, weak v] in
@@ -199,9 +286,10 @@ private final class LevelStore: @unchecked Sendable {
         let from = v.pausedAt ?? position(id) ?? range.lowerBound
         v.paused = false
         v.pausedAt = nil
-        v.fadeTask?.cancel()
+        v.fadeTask?.cancel(); v.fadeTask = nil
         let remaining = range.upperBound - from
-        v.node.volume = s.volume * gain(s) * ((s.fadeOut > 0 && !s.loop && remaining < s.fadeOut) ? Float(max(0, remaining) / s.fadeOut) : 1)
+        v.eq.globalGain = normalizationDB(s)
+        v.node.volume = s.volume * ((s.fadeOut > 0 && !s.loop && remaining < s.fadeOut) ? Float(max(0, remaining) / s.fadeOut) : 1)
         v.node.play()
         onEvent(.started(id))
         if !s.loop { scheduleFadeOut(v, fadeOut: s.fadeOut, remaining: remaining) }
@@ -226,16 +314,21 @@ private final class LevelStore: @unchecked Sendable {
 
     func setVolume(_ id: Track.ID, _ v: Float) {
         loaded[id]?.track.settings.volume = v
-        if let s = loaded[id]?.track.settings { voices[id]?.node.volume = v * gain(s) }
+        voices[id]?.node.volume = v
     }
 
-    /// Reference loudness (dBFS) that tracks with `normalize` are attenuated to; nil = normalization off.
+    /// Reference loudness (dBFS) of the library; nil = normalization off.
     var referenceDB: Double?
-    private func gain(_ s: TrackSettings) -> Float {
-        guard s.normalize, let r = referenceDB, let l = s.loudnessDB else { return 1 }
-        return normalizationGain(trackDB: l, referenceDB: r)
+    private func normalizationDB(_ s: TrackSettings) -> Float {
+        guard s.normalize, let r = referenceDB, let l = s.loudnessDB else { return 0 }
+        let g = normalizationGain(trackDB: l, peakDB: s.peakDB, referenceDB: r)
+        return min(24, max(-96, Float(20 * log10(Double(max(g, 0.0001))))))
     }
-    func volume(_ id: Track.ID) -> Float? { voices[id]?.node.volume }  // for tests
+    /// Effective linear gain (user volume × loudness), for tests.
+    func volume(_ id: Track.ID) -> Float? {
+        guard let v = voices[id] else { return nil }
+        return v.node.volume * pow(10, v.eq.globalGain / 20)
+    }
 
     func pauseAll() { voices.values.filter { !$0.paused }.forEach { $0.node.pause() } }
     func resumeAll() { if engine.isRunning { voices.values.filter { !$0.paused }.forEach { $0.node.play() } } }
@@ -256,7 +349,9 @@ private final class LevelStore: @unchecked Sendable {
         let s = l.track.settings
         let range = Self.clampedTrim(inTime: s.trimIn, out: s.trimOut, duration: l.duration)
         var elapsed = (v.offset - range.lowerBound) + Double(pt.sampleTime) / pt.sampleRate
-        if s.loop { elapsed = elapsed.truncatingRemainder(dividingBy: range.upperBound - range.lowerBound) }
+        if s.loop {
+            elapsed = elapsed.truncatingRemainder(dividingBy: max(v.loopLength ?? (range.upperBound - range.lowerBound), 0.01))
+        }
         return range.lowerBound + max(0, elapsed)
     }
 
@@ -272,12 +367,14 @@ private final class LevelStore: @unchecked Sendable {
         v.epoch += 1
         v.node.stop()
         v.offset = t
+        // shortcut: a seek during a crossfaded loop drops back to file segments, so that seam can click; rare path.
+        v.loopBuffer = nil; v.loopLength = nil
         schedule(id, v, file: file, from: t, range: range, loop: s.loop, copies: s.loop ? 2 : 1)
         v.node.play()
         // The fade timers belong to the old position: restart them for the new one (a fade-in cut short just jumps to full volume).
-        v.fadeTask?.cancel()
+        v.fadeTask?.cancel(); v.fadeTask = nil
         let remaining = range.upperBound - t
-        v.node.volume = s.volume * gain(s) * ((s.fadeOut > 0 && !s.loop && remaining < s.fadeOut) ? Float(max(0, remaining) / s.fadeOut) : 1)
+        v.node.volume = s.volume * ((s.fadeOut > 0 && !s.loop && remaining < s.fadeOut) ? Float(max(0, remaining) / s.fadeOut) : 1)
         if !s.loop { scheduleFadeOut(v, fadeOut: s.fadeOut, remaining: remaining) }
     }
 
@@ -287,7 +384,7 @@ private final class LevelStore: @unchecked Sendable {
     private func fade(_ v: Voice, to target: Float, over duration: Double, done: (@MainActor () -> Void)? = nil) {
         v.fadeTask?.cancel()
         let from = v.node.volume
-        v.fadeTask = Task { @MainActor [weak v] in
+        v.fadeTask = Task { @MainActor [weak v, weak self] in
             let steps = max(1, Int(duration / 0.02))
             for i in 1...steps {
                 try? await Task.sleep(for: .milliseconds(20))
@@ -295,6 +392,7 @@ private final class LevelStore: @unchecked Sendable {
                 v.node.volume = from + (target - from) * Float(i) / Float(steps)
             }
             done?()
+            if let v, self?.voices.values.contains(where: { $0 === v }) == true { v.fadeTask = nil }
         }
     }
 

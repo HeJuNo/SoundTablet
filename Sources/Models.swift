@@ -8,8 +8,9 @@ struct TrackSettings: Codable, Equatable, Sendable {
     var fadeOut: Double = 0
     var trimIn: Double = 0
     var trimOut: Double? = nil  // nil = end of file
-    var normalize = false       // match the reference loudness from Defaults
-    var loudnessDB: Double? = nil  // cached measurement of this track's file (set when normalize is turned on)
+    var normalize = false       // play at the library's reference loudness (set by the library scan)
+    var loudnessDB: Double? = nil  // cached gated loudness of this track's file
+    var peakDB: Double? = nil      // cached sample peak, so a boost never clips
 
     static let `default` = TrackSettings()
 
@@ -26,6 +27,7 @@ struct TrackSettings: Codable, Equatable, Sendable {
         trimOut = try c.decodeIfPresent(Double.self, forKey: .trimOut)
         normalize = try c.decodeIfPresent(Bool.self, forKey: .normalize) ?? false
         loudnessDB = try c.decodeIfPresent(Double.self, forKey: .loudnessDB)
+        peakDB = try c.decodeIfPresent(Double.self, forKey: .peakDB)
     }
 }
 

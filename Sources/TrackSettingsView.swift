@@ -21,9 +21,10 @@ struct TrackSettingsView: View {
                     }
                     Section("Playback") {
                         HStack { Text("Volume"); Slider(value: bind(t, \.settings.volume), in: 0...1) }
-                        Toggle("Match reference loudness", isOn: Binding(get: { t.settings.normalize },
-                                                                         set: { v in Task { await model.setNormalize(trackID, v) } }))
-                            .disabled(model.referenceDB == nil)
+                        if t.settings.normalize, let db = t.settings.loudnessDB {
+                            LabeledContent("Measured level") { Text("\(db, specifier: "%.1f") dBFS").monospacedDigit() }
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
                         Toggle("Loop", isOn: bind(t, \.settings.loop))
                         Toggle("Solo (stops all other tracks)", isOn: bind(t, \.settings.solo))
                         Stepper("Fade in: \(t.settings.fadeIn, specifier: "%.1f") s", value: bind(t, \.settings.fadeIn), in: 0...10, step: 0.5)

@@ -6,7 +6,8 @@ import UIKit
 @MainActor @Suite struct AppModelTests {
     func makeModel(store: LocalBoardStore? = nil) throws -> (AppModel, LocalBoardStore) {
         let s = try store ?? LocalBoardStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
-        return (AppModel(store: s, manualRendering: true), s)
+        // Own defaults suite: the host app's standard defaults can carry a loudness reference from a previous run.
+        return (AppModel(store: s, manualRendering: true, userDefaults: UserDefaults(suiteName: UUID().uuidString)!), s)
     }
 
     @Test func importCreatesTracksWithDefaults() async throws {
@@ -236,6 +237,15 @@ import UIKit
         let t = try await oneTrack(m)
         m.edit(t.id) { $0.name = "Renamed"; $0.settings.solo = true }
         #expect(m.track(t.id)?.name == "Renamed" && m.track(t.id)?.settings.solo == true)  // synchronous
+    }
+
+    @Test func volumeSliderIsHeardWhileTheButtonPlays() async throws {
+        let (m, _) = try makeModel()
+        let t = try await oneTrack(m)
+        m.tap(t.id)
+        #expect(abs((m.engine.volume(t.id) ?? 0) - 1) < 0.01)
+        m.edit(t.id) { $0.settings.volume = 0.25 }   // what the settings slider does
+        #expect(abs((m.engine.volume(t.id) ?? 0) - 0.25) < 0.01)
     }
 
     @Test func syncNowCopiesBoardToCloud() async throws {

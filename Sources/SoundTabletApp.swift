@@ -13,7 +13,7 @@ struct SoundTabletApp: App {
             BoardView()
                 .environment(model)
                 .task {
-                    await model.load(); await DemoScreen.seedIfRequested(model)
+                    await model.load(); await DemoScreen.seedIfRequested(model); await model.ensureVolumeMatch()
                     #if DEBUG  // `-importStudio <folder>`: runs the Soundboard Studio import without the file picker
                     if let p = UserDefaults.standard.string(forKey: "importStudio") { print("IMPORT:", await model.importSoundboardStudio(URL(fileURLWithPath: p))) }
                     #endif
