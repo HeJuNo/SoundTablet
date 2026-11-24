@@ -72,16 +72,56 @@ import UIKit
         #expect(m.paused.isEmpty && !m.engine.isPlaying(a.id) && abs(p - 2.1) < 0.05)
     }
 
-    @Test func doubleTapOnPausedRestartsFromStart() async throws {
+    @Test func singleTapOnPausedResumesAfterTheWindow() async throws {
         let (m, _) = try makeModel()
         let (a, _) = try await twoTracks(m)
-        m.doubleTapWindow = .seconds(5)
-        m.tap(a.id); try m.engine.renderOffline(seconds: 1); m.tap(a.id)   // playing, then paused at ~1 s
-        m.tap(a.id); m.tap(a.id)                                           // resume, quick second tap = restart
+        m.doubleTapWindow = .milliseconds(50)
+        m.tap(a.id); try m.engine.renderOffline(seconds: 0.1)   // play
+        m.tap(a.id)                                             // pause
+        try await Task.sleep(for: .milliseconds(120))           // pause is older than the window
+        m.tap(a.id)                                             // schedules the resume
+        #expect(m.paused == [a.id] && !m.playing.contains(a.id))
+        try await Task.sleep(for: .milliseconds(120))
         #expect(m.playing.contains(a.id) && m.paused.isEmpty)
+    }
+
+    @Test func doubleTapOnPausedRestartsWithoutResuming() async throws {
+        let (m, _) = try makeModel()
+        let (a, _) = try await twoTracks(m)
+        m.doubleTapWindow = .milliseconds(50)
+        m.tap(a.id); try m.engine.renderOffline(seconds: 1); m.tap(a.id)   // play, pause at ~1 s
+        try await Task.sleep(for: .milliseconds(120))
+        m.tap(a.id)                                             // schedules resume
+        #expect(m.paused == [a.id])
+        m.tap(a.id)                                             // second tap: restart, no resume
         try m.engine.renderOffline(seconds: 0.1)
-        let p = try #require(m.engine.position(a.id))
-        #expect(p < 0.3)   // resumed at ~1 s would read > 1
+        #expect(m.playing.contains(a.id) && m.paused.isEmpty)
+        #expect(try #require(m.engine.position(a.id)) < 0.3)
+    }
+
+    @Test func doubleTapWhilePlayingRestartsFromTrimStart() async throws {
+        let (m, _) = try makeModel()
+        let (a, _) = try await twoTracks(m)
+        m.doubleTapWindow = .milliseconds(50)
+        m.tap(a.id); try m.engine.renderOffline(seconds: 1)
+        m.tap(a.id)                                             // pause
+        m.tap(a.id)                                             // restart
+        try m.engine.renderOffline(seconds: 0.1)
+        #expect(m.playing.contains(a.id) && m.paused.isEmpty)
+        #expect(try #require(m.engine.position(a.id)) < 0.3)
+    }
+
+    @Test func pendingResumeNeverFiresAfterAnotherButton() async throws {
+        let (m, _) = try makeModel()
+        let (a, b) = try await twoTracks(m)
+        m.doubleTapWindow = .milliseconds(50)
+        m.tap(a.id); m.tap(a.id)                                // play, pause
+        try await Task.sleep(for: .milliseconds(120))
+        m.tap(a.id)                                             // schedules resume
+        m.tap(b.id)                                             // another button drops it
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(!m.playing.contains(a.id) && m.paused.isEmpty)
+        #expect(m.playing == [b.id])
     }
 
     @Test func tappingAnotherButtonResetsPausedTrack() async throws {

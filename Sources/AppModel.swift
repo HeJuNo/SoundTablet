@@ -26,8 +26,9 @@ struct SyncConfig: Sendable {
     var isPaused = false
     /// Buttons paused by a tap (voice kept, resumes on the next tap).
     private(set) var paused: Set<Track.ID> = []
-    @ObservationIgnored var doubleTapWindow: Duration = .milliseconds(400)
-    @ObservationIgnored private var lastResume: (id: Track.ID, at: ContinuousClock.Instant)?
+    @ObservationIgnored var doubleTapWindow: Duration = .milliseconds(250)
+    @ObservationIgnored private var pendingResume: (id: Track.ID, task: Task<Void, Never>)?
+    @ObservationIgnored private var lastPause: (id: Track.ID, at: ContinuousClock.Instant)?
     /// Settings applied to every newly imported track; persisted in UserDefaults.
     var defaults: TrackSettings = .default {
         didSet { userDefaults.set(try? JSONEncoder().encode(defaults), forKey: "defaultTrackSettings") }
@@ -369,6 +370,7 @@ struct SyncConfig: Sendable {
     /// shortcut: the audio file stays in the board folder (no store API to delete it); add one if disk use matters.
     func deleteTrack(_ id: Track.ID) async {
         guard let bid = boardID(of: id), let bi = boards.firstIndex(where: { $0.id == bid }) else { return }
+        cancelPendingResume()
         engine.stop(id)
         engine.unload(id)
         unavailable.remove(id)
@@ -446,36 +448,71 @@ struct SyncConfig: Sendable {
 
     // MARK: playback
 
-    /// Tap on a playing button pauses it; the next tap continues there, a quick second tap restarts from the beginning.
-    /// Pressing any other button drops all paused buttons.
+    /// Tap on a playing button pauses it; the next tap continues there, a quick second tap restarts from the
+    /// beginning. On a paused button the resume waits one window so a second tap can restart without first
+    /// playing the old position. Pressing any other button drops all paused buttons.
     func tap(_ id: Track.ID) {
         guard !unavailable.contains(id) else { return }
+        let now = ContinuousClock.now
+        let pendingSame = pendingResume?.id == id
+        if !pendingSame { cancelPendingResume() }
         for other in paused where other != id { engine.release(other) }
         paused = paused.filter { $0 == id }
-        let now = ContinuousClock.now
+
         if playing.contains(id) {
-            if let r = lastResume, r.id == id, now - r.at < doubleTapWindow { lastResume = nil; engine.play(id); return }
             engine.pause(id)
             paused.insert(id)
+            lastPause = (id, now)
         } else if paused.contains(id) {
-            paused.remove(id)
-            engine.resume(id)
-            lastResume = (id, now)
+            let quickSecondTap = lastPause.map { $0.id == id && now - $0.at < doubleTapWindow } ?? false
+            if pendingSame || quickSecondTap {
+                cancelPendingResume()
+                paused.remove(id)
+                lastPause = nil
+                engine.play(id)                 // from the trim start
+            } else {
+                scheduleResume(id)
+            }
         } else {
             engine.play(id)
         }
     }
 
+    private func scheduleResume(_ id: Track.ID) {
+        guard doubleTapWindow > .zero else { resumePaused(id); return }
+        let window = doubleTapWindow
+        let task = Task { [weak self] in
+            try? await Task.sleep(for: window)
+            guard let self, !Task.isCancelled else { return }
+            self.pendingResume = nil
+            self.resumePaused(id)
+        }
+        pendingResume = (id, task)
+    }
+
+    private func resumePaused(_ id: Track.ID) {
+        guard paused.contains(id) else { return }
+        paused.remove(id)
+        lastPause = nil
+        engine.resume(id)
+    }
+
+    private func cancelPendingResume() {
+        pendingResume?.task.cancel()
+        pendingResume = nil
+    }
+
     /// Starts the button at `time` (editor playhead) instead of its trim start; other paused buttons are reset like on a tap.
     func play(_ id: Track.ID, from time: Double) {
         guard !unavailable.contains(id) else { return }
+        cancelPendingResume()
         for other in paused { engine.release(other) }
         paused = []
         engine.play(id, from: time)
     }
 
     /// Stops this button for good (no pause): used by the editor's Stop.
-    func stop(_ id: Track.ID) { engine.stop(id) }
+    func stop(_ id: Track.ID) { cancelPendingResume(); engine.stop(id) }
 
     /// Swipe on a playing button: jumps `seconds` forward (positive) or back, within the trimmed range.
     func skip(_ id: Track.ID, by seconds: Double) {
@@ -490,6 +527,8 @@ struct SyncConfig: Sendable {
 
     func stopAll(fadeOut: Double = 0) {
         isPaused = false
+        cancelPendingResume()
+        lastPause = nil
         engine.stopAll(fadeOut: fadeOut)
     }
 
