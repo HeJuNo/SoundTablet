@@ -52,6 +52,7 @@ struct Track: Codable, Identifiable, Equatable, Sendable {
     var imageFileName: String? = nil
     var settings: TrackSettings = .default
     var automations: [Automation] = []
+    var playedAt: Date? = nil    // first start since the marker was cleared
 }
 
 struct Board: Codable, Identifiable, Equatable, Sendable {

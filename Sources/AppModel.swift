@@ -555,12 +555,35 @@ struct SyncConfig: Sendable {
 
     private func handle(_ e: PlaybackEvent) {
         switch e {
-        case .started(let i): playing.insert(i); paused.remove(i)
+        case .started(let i): playing.insert(i); paused.remove(i); markPlayed(i)
         case .stopped(let i): playing.remove(i); paused = paused.filter(engine.isPlaying)  // keeps buttons paused by a tap
         case .ended(let i): playing.remove(i); paused.remove(i)
         }
         if let bid = boardID(of: e.trackID), let b = boards.first(where: { $0.id == bid }) {
             automation.handle(e, board: b, control: engine)
         }
+    }
+
+    // MARK: played markers
+
+    private func markPlayed(_ id: Track.ID) {
+        guard let bid = boardID(of: id), let bi = boards.firstIndex(where: { $0.id == bid }),
+              let ti = boards[bi].tracks.firstIndex(where: { $0.id == id }),
+              boards[bi].tracks[ti].playedAt == nil else { return }
+        boards[bi].tracks[ti].playedAt = .now
+        Task { await persist(bid) }
+    }
+
+    func clearPlayed(_ id: Track.ID) async {
+        guard let bid = boardID(of: id), let bi = boards.firstIndex(where: { $0.id == bid }),
+              let ti = boards[bi].tracks.firstIndex(where: { $0.id == id }) else { return }
+        boards[bi].tracks[ti].playedAt = nil
+        await persist(bid)
+    }
+
+    func clearPlayed(in board: Board.ID) async {
+        guard let bi = boards.firstIndex(where: { $0.id == board }) else { return }
+        for ti in boards[bi].tracks.indices { boards[bi].tracks[ti].playedAt = nil }
+        await persist(board)
     }
 }

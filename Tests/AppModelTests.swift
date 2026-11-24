@@ -183,6 +183,28 @@ import UIKit
         #expect(!m.unavailable.contains(copy.id))
     }
 
+    @Test func playedMarkerIsSetOnStartAndPersists() async throws {
+        let (m, store) = try makeModel()
+        let t = try await oneTrack(m)
+        m.tap(t.id)
+        #expect(m.track(t.id)?.playedAt != nil)
+        try await Task.sleep(for: .milliseconds(50))            // markPlayed persists in a Task
+        let (m2, _) = try makeModel(store: store); await m2.load()
+        #expect(m2.track(t.id)?.playedAt != nil)
+    }
+
+    @Test func clearPlayedPerButtonAndPerBoard() async throws {
+        let (m, _) = try makeModel()
+        await m.addBoard(name: "Show"); await m.importTracks([try makeTone(), try makeTone()])
+        let ids = m.boards[0].tracks.map(\.id)
+        m.tap(ids[0]); m.tap(ids[1])
+        #expect(m.boards[0].tracks.allSatisfy { $0.playedAt != nil })
+        await m.clearPlayed(ids[0])
+        #expect(m.track(ids[0])?.playedAt == nil && m.track(ids[1])?.playedAt != nil)
+        await m.clearPlayed(in: m.boards[0].id)
+        #expect(m.boards[0].tracks.allSatisfy { $0.playedAt == nil })
+    }
+
     @Test func moveTracksPersistsOrder() async throws {
         let (m, store) = try makeModel()
         await m.addBoard(name: "Show")

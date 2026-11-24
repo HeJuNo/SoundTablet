@@ -61,7 +61,12 @@ struct BoardView: View {
                     boardButton(b)
                         .id(b.id)
                         .accessibilityAddTraits(b.id == model.activeBoardID ? .isSelected : [])
-                        .contextMenu { Button("Edit board…", systemImage: "pencil") { model.editingBoardID = b.id } }
+                        .contextMenu {
+                            Button("Edit board…", systemImage: "pencil") { model.editingBoardID = b.id }
+                            if b.tracks.contains(where: { $0.playedAt != nil }) {
+                                Button("Clear played markers", systemImage: "circle.dashed") { Task { await model.clearPlayed(in: b.id) } }
+                            }
+                        }
                         .draggable(b.id.uuidString)
                         .dropDestination(for: String.self) { items, _ in
                             guard let s = items.first, let id = UUID(uuidString: s) else { return false }

@@ -63,6 +63,12 @@ func makeToneThenSilence(amplitude: Float = 0.5, silence: Double = 3) throws -> 
         #expect(s.volume == 0.8 && s.loop && !s.normalize && s.loudnessDB == nil && s.peakDB == nil)
     }
 
+    @Test func trackJSONWithoutPlayedAtStillDecodes() throws {
+        let json = ##"{"id":"6A0F1E58-2B3C-4D5E-8F90-123456789ABC","name":"t","fileName":"t.wav","colorHex":"#000000","settings":{},"automations":[]}"##
+        let t = try JSONDecoder().decode(Track.self, from: Data(json.utf8))
+        #expect(t.playedAt == nil && t.automations.isEmpty)
+    }
+
     @Test func engineAppliesGainWithoutLosingUserVolume() throws {
         let e = AudioEngine(onEvent: { _ in }, manualRendering: true)
         e.referenceDB = -15

@@ -79,6 +79,12 @@ struct TileView: View {
                     .foregroundStyle(.white)
                 }
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(color, lineWidth: isPlaying ? 5 : 0))
+                .overlay(alignment: .topTrailing) {
+                    if track.playedAt != nil {
+                        Circle().fill(.white.opacity(0.75)).frame(width: 7, height: 7)
+                            .padding(6).accessibilityHidden(true)
+                    }
+                }
             }
             .buttonStyle(.plain)
         }
@@ -90,7 +96,8 @@ struct TileView: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(track.name)
         .accessibilityValue(([missing ? "Audio file missing" : isPlaying ? "Playing" : isPaused ? "Paused" : "Stopped"]
-            + Self.icons(track.settings, hasAutomations: !track.automations.isEmpty).filter(\.on).map(\.name)).joined(separator: ", "))
+            + Self.icons(track.settings, hasAutomations: !track.automations.isEmpty).filter(\.on).map(\.name)
+            + (track.playedAt != nil ? ["Already played"] : [])).joined(separator: ", "))
         .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { v in  // mostly horizontal swipes only; vertical drags still scroll
             guard abs(v.translation.width) > 40, abs(v.translation.width) > 2 * abs(v.translation.height) else { return }
             model.skip(track.id, by: v.translation.width > 0 ? Self.skipSeconds : -Self.skipSeconds)
@@ -110,6 +117,9 @@ struct TileView: View {
                         Button(b.name) { Task { await model.copyTrack(track.id, toBoard: b.id) } }
                     }
                 }
+            }
+            if track.playedAt != nil {
+                Button("Clear played marker", systemImage: "circle.dashed") { Task { await model.clearPlayed(track.id) } }
             }
             Button("Delete", systemImage: "trash", role: .destructive) { Task { await model.deleteTrack(track.id) } }
         }
