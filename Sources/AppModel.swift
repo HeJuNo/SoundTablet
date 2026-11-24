@@ -412,6 +412,27 @@ struct SyncConfig: Sendable {
         await register(t, in: target)
     }
 
+    /// Copies a button into another board: new id, own audio/image files, automations dropped
+    /// (their targets are board-local and would not exist on the target board).
+    func copyTrack(_ id: Track.ID, toBoard target: Board.ID) async {
+        guard let src = boardID(of: id), src != target, boards.contains(where: { $0.id == target }),
+              let t = track(id) else { return }
+        var copy = Track(id: UUID(), name: t.name, subtitle: t.subtitle, fileName: t.fileName,
+                         colorHex: t.colorHex, imageFileName: t.imageFileName, settings: t.settings)
+        do {
+            if let url = try await store.audioURL(board: src, fileName: t.fileName) {
+                copy.fileName = try await store.importAudio(from: url, into: target, as: copy.id)
+            }
+            if let img = t.imageFileName, let url = try await store.audioURL(board: src, fileName: img) {
+                copy.imageFileName = try await store.importAudio(from: url, into: target, as: UUID())
+            }
+        } catch { lastError = error.localizedDescription; return }
+        guard let bi = boards.firstIndex(where: { $0.id == target }) else { return }
+        boards[bi].tracks.append(copy)
+        await persist(target)
+        await register(copy, in: target)
+    }
+
     func moveBoard(_ id: Board.ID, before target: Board.ID) async {
         guard id != target, let from = boards.firstIndex(where: { $0.id == id }) else { return }
         let b = boards.remove(at: from)

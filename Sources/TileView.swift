@@ -105,6 +105,11 @@ struct TileView: View {
                         Button(b.name) { Task { await model.moveTrack(track.id, toBoard: b.id) } }
                     }
                 }
+                Menu("Copy to board", systemImage: "square.on.square") {
+                    ForEach(model.boards.filter { $0.id != model.boardID(of: track.id) }) { b in
+                        Button(b.name) { Task { await model.copyTrack(track.id, toBoard: b.id) } }
+                    }
+                }
             }
             Button("Delete", systemImage: "trash", role: .destructive) { Task { await model.deleteTrack(track.id) } }
         }

@@ -167,6 +167,22 @@ import UIKit
         #expect(m.boards[0].tracks.map(\.id) == [t.id])
     }
 
+    @Test func copyTrackToOtherBoardCopiesFilesAndKeepsSource() async throws {
+        let (m, store) = try makeModel()
+        await m.addBoard(name: "A"); await m.importTracks([try makeTone()])
+        let srcBoard = m.boards[0].id, t = m.boards[0].tracks[0]
+        await m.addBoard(name: "B"); let dst = m.boards[1].id
+        m.activeBoardID = srcBoard
+        await m.copyTrack(t.id, toBoard: dst)
+        let copy = try #require(m.boards[1].tracks.first)
+        #expect(copy.id != t.id)
+        #expect(copy.name == t.name && copy.settings == t.settings && copy.automations.isEmpty)
+        #expect(try await store.audioURL(board: dst, fileName: copy.fileName) != nil)
+        #expect(try await store.audioURL(board: srcBoard, fileName: t.fileName) != nil)
+        #expect(m.boards[0].tracks.map(\.id) == [t.id])
+        #expect(!m.unavailable.contains(copy.id))
+    }
+
     @Test func moveTracksPersistsOrder() async throws {
         let (m, store) = try makeModel()
         await m.addBoard(name: "Show")
