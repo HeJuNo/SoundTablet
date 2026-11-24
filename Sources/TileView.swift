@@ -49,7 +49,7 @@ struct TileView: View {
                             Spacer(minLength: 0)
                         }
                         .frame(minHeight: 26)
-                        .padding(.horizontal, 10).padding(.top, 10)
+                        .padding(.horizontal, 6).padding(.top, 6)
                         .accessibilityHidden(true)
                         Spacer(minLength: 0)
                         VStack(spacing: 2) {
