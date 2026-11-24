@@ -20,10 +20,19 @@ struct TrackSettingsView: View {
                         ColorSwatches(selected: t.colorHex) { c in model.edit(trackID) { $0.colorHex = c } }
                     }
                     Section("Playback") {
-                        HStack { Text("Volume"); Slider(value: bind(t, \.settings.volume), in: 0...1) }
+                        let level = min(t.settings.effectiveLevel(referenceDB: model.referenceDB), 1)
+                        HStack {
+                            Text("Volume")
+                            Slider(value: Binding(get: { level }, set: { v in
+                                model.edit(trackID) { $0.settings.setEffectiveLevel(v, referenceDB: model.referenceDB) }
+                            }), in: 0...1)
+                            Text("\(Int((level * 100).rounded()))%")
+                                .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                                .frame(minWidth: 44, alignment: .trailing)
+                        }
                         if t.settings.normalize, let db = t.settings.loudnessDB {
                             LabeledContent("Measured level") { Text("\(db, specifier: "%.1f") dBFS").monospacedDigit() }
-                                .font(.footnote).foregroundStyle(.secondary)
+                                .foregroundStyle(.secondary)
                         }
                         Toggle("Loop", isOn: bind(t, \.settings.loop))
                         Toggle("Solo (stops all other tracks)", isOn: bind(t, \.settings.solo))

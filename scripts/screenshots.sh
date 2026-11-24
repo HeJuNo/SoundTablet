@@ -41,7 +41,8 @@ for name, f, col in [("Intro Music", 220, "#E5484D"), ("Applause", 330, "#30A46C
                      ("Crickets", 550, "#6E56CF"), ("Ticking Clock", 660, "#F5B800"), ("Welcome Voiceover", 770, "#D6409F")]:
     tid = str(uuid.uuid4()).upper(); fn = tid + ".wav"
     w = wave.open(d + "/" + fn, "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
-    w.writeframes(b"".join(struct.pack("<h", int(12000 * math.sin(2 * math.pi * f * n / 44100))) for n in range(44100)))
+    amp = 1000 if name == "Welcome Voiceover" else 12000  # the quiet button sets the match; the others show a percentage
+    w.writeframes(b"".join(struct.pack("<h", int(amp * math.sin(2 * math.pi * f * n / 44100))) for n in range(44100)))
     w.close()
     k = len(tracks)  # vary subtitle and settings so the tile design (second line, icons) is visible
     tracks.append({"id": tid, "name": name, "fileName": fn, "colorHex": col, "automations": [],

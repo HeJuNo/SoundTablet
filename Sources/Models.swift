@@ -29,6 +29,24 @@ struct TrackSettings: Codable, Equatable, Sendable {
         loudnessDB = try c.decodeIfPresent(Double.self, forKey: .loudnessDB)
         peakDB = try c.decodeIfPresent(Double.self, forKey: .peakDB)
     }
+
+    /// Linear gain the library scan applies to this track (1 when it is not normalized).
+    func matchedGain(referenceDB: Double?) -> Double {
+        guard normalize, let referenceDB, let loudnessDB else { return 1 }
+        return Double(normalizationGain(trackDB: loudnessDB, peakDB: peakDB, referenceDB: referenceDB))
+    }
+
+    /// Output level 0…1 (1 = full scale), including the matched gain and the user volume.
+    func effectiveLevel(referenceDB: Double?) -> Double {
+        Double(volume) * matchedGain(referenceDB: referenceDB)
+    }
+
+    /// Sets the user volume so the output level becomes `level`; above the match this stores volume > 1.
+    /// shortcut: volume is capped at 64 (about +36 dB); the EQ stage caps at +24 dB anyway.
+    mutating func setEffectiveLevel(_ level: Double, referenceDB: Double?) {
+        let gain = max(matchedGain(referenceDB: referenceDB), 0.0001)
+        volume = Float(min(min(max(level, 0), 1) / gain, 64))
+    }
 }
 
 enum AutomationTrigger: String, Codable, Sendable { case started, stopped, ended }

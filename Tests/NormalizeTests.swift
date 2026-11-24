@@ -69,6 +69,17 @@ func makeToneThenSilence(amplitude: Float = 0.5, silence: Double = 3) throws -> 
         #expect(t.playedAt == nil && t.automations.isEmpty)
     }
 
+    @Test func effectiveLevelFollowsMatchingAndVolume() {
+        var s = TrackSettings()
+        s.normalize = true; s.loudnessDB = -9; s.peakDB = -6
+        #expect(abs(s.matchedGain(referenceDB: -15) - 0.5) < 0.01)
+        #expect(abs(s.effectiveLevel(referenceDB: -15) - 0.5) < 0.01)
+        s.setEffectiveLevel(1, referenceDB: -15)
+        #expect(abs(Double(s.volume) - 2) < 0.01)
+        #expect(abs(s.effectiveLevel(referenceDB: -15) - 1) < 0.01)
+        #expect(s.matchedGain(referenceDB: nil) == 1)
+    }
+
     @Test func engineAppliesGainWithoutLosingUserVolume() throws {
         let e = AudioEngine(onEvent: { _ in }, manualRendering: true)
         e.referenceDB = -15
@@ -82,6 +93,8 @@ func makeToneThenSilence(amplitude: Float = 0.5, silence: Double = 3) throws -> 
         t.settings.volume = 0.25
         e.applySettings(t)
         #expect(abs((e.volume(t.id) ?? 0) - 0.125) < 0.01)  // live edit, while playing
+        e.setVolume(t.id, 2)
+        #expect(abs((e.volume(t.id) ?? 0) - 1.0) < 0.01)    // above the match: EQ carries the boost
     }
 
     @Test func scanLibraryTurnsEveryButtonDownToTheQuietest() async throws {

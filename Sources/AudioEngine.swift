@@ -93,8 +93,8 @@ private final class LevelStore: @unchecked Sendable {
         guard loaded[track.id] != nil else { return }
         loaded[track.id]?.track = track
         guard let v = voices[track.id] else { return }
-        v.eq.globalGain = normalizationDB(track.settings)
-        if !v.paused, v.fadeTask == nil { v.node.volume = track.settings.volume }
+        v.eq.globalGain = eqGainDB(track.settings)
+        if !v.paused, v.fadeTask == nil { v.node.volume = nodeVolume(track.settings) }
     }
 
     func duration(_ id: Track.ID) -> Double? { loaded[id]?.duration }
@@ -120,12 +120,12 @@ private final class LevelStore: @unchecked Sendable {
         let start = from.flatMap { range.contains($0) && $0 < range.upperBound - 0.01 ? $0 : nil } ?? range.lowerBound
 
         let v = Voice(offset: start)
-        v.eq.globalGain = normalizationDB(s)
+        v.eq.globalGain = eqGainDB(s)
         engine.attach(v.node)
         engine.attach(v.eq)
         engine.connect(v.node, to: v.eq, format: file.processingFormat)
         engine.connect(v.eq, to: engine.mainMixerNode, format: file.processingFormat)
-        v.node.volume = s.fadeIn > 0 ? 0 : s.volume
+        v.node.volume = s.fadeIn > 0 ? 0 : nodeVolume(s)
         v.node.installTap(onBus: 0, bufferSize: 1024, format: nil) { @Sendable [levels] buf, _ in
             guard let ch = buf.floatChannelData?[0], buf.frameLength > 0 else { return }
             var sum: Float = 0
@@ -153,7 +153,7 @@ private final class LevelStore: @unchecked Sendable {
         v.node.play()
         onEvent(.started(id))
 
-        if s.fadeIn > 0 { fade(v, to: s.volume, over: s.fadeIn) }
+        if s.fadeIn > 0 { fade(v, to: nodeVolume(s), over: s.fadeIn) }
         if !s.loop { scheduleFadeOut(v, fadeOut: s.fadeOut, remaining: range.upperBound - start) }
     }
 
@@ -288,8 +288,8 @@ private final class LevelStore: @unchecked Sendable {
         v.pausedAt = nil
         v.fadeTask?.cancel(); v.fadeTask = nil
         let remaining = range.upperBound - from
-        v.eq.globalGain = normalizationDB(s)
-        v.node.volume = s.volume * ((s.fadeOut > 0 && !s.loop && remaining < s.fadeOut) ? Float(max(0, remaining) / s.fadeOut) : 1)
+        v.eq.globalGain = eqGainDB(s)
+        v.node.volume = nodeVolume(s) * ((s.fadeOut > 0 && !s.loop && remaining < s.fadeOut) ? Float(max(0, remaining) / s.fadeOut) : 1)
         v.node.play()
         onEvent(.started(id))
         if !s.loop { scheduleFadeOut(v, fadeOut: s.fadeOut, remaining: remaining) }
@@ -314,16 +314,20 @@ private final class LevelStore: @unchecked Sendable {
 
     func setVolume(_ id: Track.ID, _ v: Float) {
         loaded[id]?.track.settings.volume = v
-        voices[id]?.node.volume = v
+        guard let voice = voices[id], let s = loaded[id]?.track.settings else { return }
+        voice.node.volume = nodeVolume(s)
+        voice.eq.globalGain = eqGainDB(s)
     }
 
     /// Reference loudness (dBFS) of the library; nil = normalization off.
     var referenceDB: Double?
-    private func normalizationDB(_ s: TrackSettings) -> Float {
-        guard s.normalize, let r = referenceDB, let l = s.loudnessDB else { return 0 }
-        let g = normalizationGain(trackDB: l, peakDB: s.peakDB, referenceDB: r)
-        return min(24, max(-96, Float(20 * log10(Double(max(g, 0.0001))))))
+    /// AVPlayerNode volume is 0…1, so any level above 1 goes through the EQ stage that already carries the match.
+    private func eqGainDB(_ s: TrackSettings) -> Float {
+        let match = s.matchedGain(referenceDB: referenceDB)
+        let linear = match * Double(max(1, s.volume))
+        return Float(min(24, max(-96, 20 * log10(max(linear, 0.0001)))))
     }
+    private func nodeVolume(_ s: TrackSettings) -> Float { min(1, max(0, s.volume)) }
     /// Effective linear gain (user volume × loudness), for tests.
     func volume(_ id: Track.ID) -> Float? {
         guard let v = voices[id] else { return nil }
@@ -374,7 +378,7 @@ private final class LevelStore: @unchecked Sendable {
         // The fade timers belong to the old position: restart them for the new one (a fade-in cut short just jumps to full volume).
         v.fadeTask?.cancel(); v.fadeTask = nil
         let remaining = range.upperBound - t
-        v.node.volume = s.volume * ((s.fadeOut > 0 && !s.loop && remaining < s.fadeOut) ? Float(max(0, remaining) / s.fadeOut) : 1)
+        v.node.volume = nodeVolume(s) * ((s.fadeOut > 0 && !s.loop && remaining < s.fadeOut) ? Float(max(0, remaining) / s.fadeOut) : 1)
         if !s.loop { scheduleFadeOut(v, fadeOut: s.fadeOut, remaining: remaining) }
     }
 
