@@ -5,6 +5,7 @@ struct BoardEditView: View {
     let boardID: Board.ID
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @State private var name = ""
     @State private var colorHex = tilePalette[0]
     @State private var confirmingDelete = false
@@ -23,7 +24,10 @@ struct BoardEditView: View {
                 }
                 Section {
                     Button("Delete board", role: .destructive) { confirmingDelete = true }
-                        .foregroundStyle(Color.red.mix(with: .black, by: 0.3))  // system red is only ~3.5:1 on grouped grey
+                        // System red is ~3.5:1 on grouped grey; darkening it in light mode and lightening it in dark
+                        // mode keeps the destructive red at >=4.5:1.
+                        .foregroundStyle(colorScheme == .dark ? Color.red.mix(with: .white, by: 0.35)
+                                                              : Color.red.mix(with: .black, by: 0.3))
                 } footer: {
                     Text("Deletes the board with its \(board?.tracks.count ?? 0) buttons and their audio files.")
                 }
