@@ -13,6 +13,9 @@ import XCTest
         sleep(2)
         tile.press(forDuration: 1.0)
         app.buttons["Settings"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Edit excerpt"].waitForExistence(timeout: 10), "excerpt row did not appear")
+        app.buttons["Edit excerpt"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Edit excerpt"].waitForExistence(timeout: 10), "editor page did not open")
         XCTAssertTrue(app.descendants(matching: .any)["Playhead"].waitForExistence(timeout: 10), "editor did not open")
         for _ in 0..<3 where !app.descendants(matching: .any)["Playhead"].isHittable { app.swipeUp() }  // the lower part of the waveform starts below the screen
         return app

@@ -33,12 +33,29 @@ struct AudioEditorView: View {
     var body: some View {
         if let t = model.track(trackID), let duration = model.engine.duration(trackID) {
             let inT = dragIn ?? t.settings.trimIn, outT = dragOut ?? t.settings.trimOut ?? duration
-            VStack(alignment: .leading, spacing: 12) {
-                transport(t, duration: duration)
-                waveform(duration: duration, inT: inT, outT: outT)
-                zoomRow(duration: duration, inT: inT, outT: outT)
-                inOut(inT: inT, outT: outT, duration: duration)
+            Form {
+                Section {
+                    waveform(duration: duration, inT: inT, outT: outT)
+                }
+                .listRowInsets(EdgeInsets())
+                Section("Playback") {
+                    transport(t, duration: duration)
+                }
+                Section("Trim") {
+                    inOut(inT: inT, outT: outT, duration: duration)
+                }
+                Section("View") {
+                    zoomRow(duration: duration, inT: inT, outT: outT)
+                    HStack {
+                        Picker("Step", selection: $step) { ForEach(steps, id: \.value) { Text($0.label).tag($0.value) } }
+                            .pickerStyle(.menu)
+                        Spacer()
+                        Toggle("Snap", isOn: $snap).fixedSize().accessibilityLabel("Snap to zero crossings")
+                    }
+                }
             }
+            .navigationTitle("Edit excerpt")
+            .navigationBarTitleDisplayMode(.inline)
             .task(id: tier) { await loadPeaks() }
             .onChange(of: model.playing.contains(trackID)) { _, playing in
                 if !playing, let p = model.engine.position(trackID) { cue = p }
@@ -243,12 +260,6 @@ struct AudioEditorView: View {
                 VStack(spacing: 10) { editActions }
             }
             .buttonStyle(.glass).controlSize(.large).labelStyle(.titleAndIcon)
-            HStack {
-                Picker("Step", selection: $step) { ForEach(steps, id: \.value) { Text($0.label).tag($0.value) } }
-                    .pickerStyle(.menu)
-                Spacer()
-                Toggle("Snap", isOn: $snap).fixedSize().accessibilityLabel("Snap to zero crossings")
-            }
         }
     }
 

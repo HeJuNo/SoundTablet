@@ -17,7 +17,8 @@ import XCTest
         if bigText { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"] }
         app.launch()
         // Seeding and sheet presentation take several seconds; auditing mid-animation reports phantom clipping and contrast.
-        let ready = screen == "boardedit" ? app.navigationBars["Edit board"] : app.buttons["220 Hz"].firstMatch
+        let ready = screen == "boardedit" ? app.navigationBars["Edit board"]
+            : screen == "editor" ? app.navigationBars["Edit excerpt"] : app.buttons["220 Hz"].firstMatch
         XCTAssertTrue(ready.waitForExistence(timeout: 20), "screen never appeared")
         sleep(3)
         var issues: [String] = []

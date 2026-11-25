@@ -7,11 +7,11 @@ struct TrackSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var suggesting = DemoScreen.current == "suggestions"
     @State private var photo: PhotosPickerItem?
+    @State private var showingEditor = DemoScreen.current == "editor"
 
     var body: some View {
         NavigationStack {
             if let t = model.track(trackID) {
-                ScrollViewReader { proxy in
                 Form {
                     Section("Track") {
                         TextField("Name", text: bind(t, \.name))
@@ -40,10 +40,16 @@ struct TrackSettingsView: View {
                         Stepper("Fade out: \(t.settings.fadeOut, specifier: "%.1f") s", value: bind(t, \.settings.fadeOut), in: 0...10, step: 0.5)
                     }
                     Section("Excerpt & loop") {
-                        AudioEditorView(trackID: trackID)
+                        NavigationLink {
+                            AudioEditorView(trackID: trackID)
+                        } label: {
+                            LabeledContent("Edit excerpt") {
+                                Text(summary).foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityIdentifier("Edit excerpt")
                         Button("Find loops & sections", systemImage: "wand.and.sparkles") { suggesting = true }
                     }
-                    .id("editor")
                     Section("Automations") { AutomationEditor(track: t) }
                     Section("Image") {
                         PhotosPicker("Choose image", selection: $photo, matching: .images)
@@ -55,14 +61,19 @@ struct TrackSettingsView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Done") { dismiss() } }
                 .sheet(isPresented: $suggesting) { LoopSuggestionsView(trackID: trackID) }
+                .navigationDestination(isPresented: $showingEditor) { AudioEditorView(trackID: trackID) }
                 .onChange(of: photo) {
                     guard let photo else { return }
                     Task { if let d = try? await photo.loadTransferable(type: Data.self) { await model.setImage(trackID, data: d) } }
                 }
-                .onAppear { if DemoScreen.current == "editor" { proxy.scrollTo("editor", anchor: .top) } }
-                }
             }
         }
+    }
+
+    private var summary: String {
+        guard let t = model.track(trackID), let d = model.engine.duration(trackID) else { return "" }
+        let out = t.settings.trimOut ?? d
+        return "\(LoopDetector.clock(t.settings.trimIn)) – \(LoopDetector.clock(out))"
     }
 
     private func bind<V>(_ t: Track, _ kp: WritableKeyPath<Track, V>) -> Binding<V> {
