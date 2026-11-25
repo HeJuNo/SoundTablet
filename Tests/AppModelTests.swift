@@ -216,6 +216,16 @@ import UIKit
         #expect(m2.boards[0].tracks.map(\.id) == [ids[2], ids[0], ids[1]])
     }
 
+    @Test func moveTrackToEndPersistsOrder() async throws {
+        let (m, store) = try makeModel()
+        await m.addBoard(name: "Show"); await m.importTracks([try makeTone(), try makeTone(), try makeTone()])
+        let ids = m.boards[0].tracks.map(\.id)
+        await m.moveTrackToEnd(ids[0])
+        #expect(m.boards[0].tracks.map(\.id) == [ids[1], ids[2], ids[0]])
+        let (m2, _) = try makeModel(store: store); await m2.load()
+        #expect(m2.boards[0].tracks.map(\.id) == [ids[1], ids[2], ids[0]])
+    }
+
     @Test func moveBoardPersistsOrder() async throws {
         let (m, store) = try makeModel()
         await m.addBoard(name: "A"); await m.addBoard(name: "B")

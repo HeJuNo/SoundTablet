@@ -13,6 +13,15 @@ enum DemoScreen {
         #endif
     }
 
+    /// Debug only: `-demoArrange YES` starts the board in Arrange mode for screenshots.
+    static var arrange: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: "demoArrange")
+        #else
+        false
+        #endif
+    }
+
     /// Debug only (`-seedDemo YES`): a fresh board with a few tracks (replaces existing boards), so UI tests and screenshots have tiles to look at.
     @MainActor static func seedIfRequested(_ model: AppModel) async {
         #if DEBUG

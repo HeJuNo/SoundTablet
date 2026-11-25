@@ -98,6 +98,7 @@ for MODE in light dark; do
   shot "tiles-small-$MODE" -tileMinWidth 100
   shot "tiles-large-$MODE" -tileMinWidth 220
 done
+shot "board-arrange" -seedDemo YES -demoArrange YES -tileMinWidth 100
 xcrun simctl ui "$UDID" appearance light >/dev/null
 xcrun simctl ui "$UDID" content_size accessibility-extra-large >/dev/null
 for STYLE in toolbar floating prominent; do shot "transport-$STYLE-AXXL" -transportStyle "$STYLE"; done

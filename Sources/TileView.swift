@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TileView: View {
     let track: Track
+    var arranging = false
 
     static func icons(_ s: TrackSettings, hasAutomations: Bool) -> [(symbol: String, name: String, on: Bool)] {
         [("arrow.up.right", "Fade in", s.fadeIn > 0), ("headphones", "Solo", s.solo), ("repeat", "Loop", s.loop),
@@ -19,19 +20,46 @@ struct TileView: View {
 
     @Environment(AppModel.self) private var model
     @State private var image: UIImage?
+    @State private var targeted = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
+        Group {
+            if arranging {
+                tileContent
+            } else {
+                tileContent
+                    .contextMenu { menuItems }
+                    .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { v in  // mostly horizontal swipes only; vertical drags still scroll
+                        guard abs(v.translation.width) > 40, abs(v.translation.width) > 2 * abs(v.translation.height) else { return }
+                        model.skip(track.id, by: v.translation.width > 0 ? Self.skipSeconds : -Self.skipSeconds)
+                    })
+                    .accessibilityAction(named: "Skip forward") { model.skip(track.id, by: Self.skipSeconds) }
+                    .accessibilityAction(named: "Skip back") { model.skip(track.id, by: -Self.skipSeconds) }
+            }
+        }
+        .draggable(track.id.uuidString)
+        .dropDestination(for: String.self) { items, _ in
+            guard let s = items.first, let id = UUID(uuidString: s) else { return false }
+            Task { await model.moveTrack(id, before: track.id) }
+            return true
+        } isTargeted: { targeted = $0 }
+        .overlay(alignment: .leading) {
+            if targeted { Capsule().fill(.tint).frame(width: 3).padding(.vertical, 6) }
+        }
+    }
+
+    private var tileContent: some View {
         let isPlaying = model.playing.contains(track.id)
         let isPaused = model.paused.contains(track.id)
         let missing = model.unavailable.contains(track.id)
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !isPlaying)) { _ in
+        return TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !isPlaying)) { _ in
             let level = Double(model.engine.level(track.id))  // tile pulses with the live level
             let color = Color(hex: track.colorHex)
             let s = track.settings
             let range = model.engine.playRange(track.id)
             let pos = isPlaying || isPaused ? (model.engine.position(track.id) ?? range?.lowerBound ?? 0) : (range?.lowerBound ?? 0)
-            Button { model.tap(track.id) } label: {
+            Button { if !arranging { model.tap(track.id) } } label: {
                 ZStack {
                     Color.clear.aspectRatio(1, contentMode: .fit)  // at least square; taller when larger text needs it
                     // Own dark surface in light and dark mode: white text must never sit on a pale tint.
@@ -80,7 +108,11 @@ struct TileView: View {
                 }
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(color, lineWidth: isPlaying ? 5 : 0))
                 .overlay(alignment: .topTrailing) {
-                    if track.playedAt != nil {
+                    if arranging {
+                        Image(systemName: "line.3.horizontal").font(.caption.weight(.bold))
+                            .frame(width: 26, height: 26).background(.black.opacity(0.5), in: Circle())
+                            .padding(6).accessibilityHidden(true)
+                    } else if track.playedAt != nil {
                         Circle().fill(.white.opacity(0.75)).frame(width: 7, height: 7)
                             .padding(6).accessibilityHidden(true)
                     }
@@ -98,37 +130,27 @@ struct TileView: View {
         .accessibilityValue(([missing ? "Audio file missing" : isPlaying ? "Playing" : isPaused ? "Paused" : "Stopped"]
             + Self.icons(track.settings, hasAutomations: !track.automations.isEmpty).filter(\.on).map(\.name)
             + (track.playedAt != nil ? ["Already played"] : [])).joined(separator: ", "))
-        .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { v in  // mostly horizontal swipes only; vertical drags still scroll
-            guard abs(v.translation.width) > 40, abs(v.translation.width) > 2 * abs(v.translation.height) else { return }
-            model.skip(track.id, by: v.translation.width > 0 ? Self.skipSeconds : -Self.skipSeconds)
-        })
-        .accessibilityAction(named: "Skip forward") { model.skip(track.id, by: Self.skipSeconds) }
-        .accessibilityAction(named: "Skip back") { model.skip(track.id, by: -Self.skipSeconds) }
-        .contextMenu {
-            Button("Settings", systemImage: "slider.horizontal.3") { model.editingTrackID = track.id }
-            if model.boards.count > 1 {
-                Menu("Move to board", systemImage: "rectangle.portrait.and.arrow.right") {
-                    ForEach(model.boards.filter { $0.id != model.boardID(of: track.id) }) { b in
-                        Button(b.name) { Task { await model.moveTrack(track.id, toBoard: b.id) } }
-                    }
-                }
-                Menu("Copy to board", systemImage: "square.on.square") {
-                    ForEach(model.boards.filter { $0.id != model.boardID(of: track.id) }) { b in
-                        Button(b.name) { Task { await model.copyTrack(track.id, toBoard: b.id) } }
-                    }
+        .accessibilityHint(arranging ? "Drag to reorder" : "")
+    }
+
+    @ViewBuilder private var menuItems: some View {
+        Button("Settings", systemImage: "slider.horizontal.3") { model.editingTrackID = track.id }
+        if model.boards.count > 1 {
+            Menu("Move to board", systemImage: "rectangle.portrait.and.arrow.right") {
+                ForEach(model.boards.filter { $0.id != model.boardID(of: track.id) }) { b in
+                    Button(b.name) { Task { await model.moveTrack(track.id, toBoard: b.id) } }
                 }
             }
-            if track.playedAt != nil {
-                Button("Clear played marker", systemImage: "circle.dashed") { Task { await model.clearPlayed(track.id) } }
+            Menu("Copy to board", systemImage: "square.on.square") {
+                ForEach(model.boards.filter { $0.id != model.boardID(of: track.id) }) { b in
+                    Button(b.name) { Task { await model.copyTrack(track.id, toBoard: b.id) } }
+                }
             }
-            Button("Delete", systemImage: "trash", role: .destructive) { Task { await model.deleteTrack(track.id) } }
         }
-        .draggable(track.id.uuidString)
-        .dropDestination(for: String.self) { items, _ in
-            guard let s = items.first, let id = UUID(uuidString: s) else { return false }
-            Task { await model.moveTrack(id, before: track.id) }
-            return true
+        if track.playedAt != nil {
+            Button("Clear played marker", systemImage: "circle.dashed") { Task { await model.clearPlayed(track.id) } }
         }
+        Button("Delete", systemImage: "trash", role: .destructive) { Task { await model.deleteTrack(track.id) } }
     }
 }
 

@@ -6,6 +6,7 @@ struct BoardView: View {
     @State private var importing = false
     @State private var addingBoard = false
     @State private var newBoardName = ""
+    @State private var arranging = DemoScreen.arrange
 
     var body: some View {
         @Bindable var m = model
@@ -15,7 +16,22 @@ struct BoardView: View {
                 if let board = model.activeBoard {
                     ScrollView {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: model.tileMinWidth), spacing: 12)], spacing: 12) {
-                            ForEach(board.tracks) { TileView(track: $0) }
+                            ForEach(board.tracks) { TileView(track: $0, arranging: arranging) }
+                            if arranging {
+                                RoundedRectangle(cornerRadius: 10)
+                                    .strokeBorder(.secondary, style: StrokeStyle(lineWidth: 2, dash: [6]))
+                                    .frame(minHeight: 60)
+                                    .overlay(Image(systemName: "arrow.down.to.line").foregroundStyle(.secondary))
+                                    .contentShape(Rectangle())
+                                    .accessibilityElement(children: .ignore)
+                                    .accessibilityLabel("End of board")
+                                    .accessibilityIdentifier("End of board")
+                                    .dropDestination(for: String.self) { items, _ in
+                                        guard let s = items.first, let id = UUID(uuidString: s) else { return false }
+                                        Task { await model.moveTrackToEnd(id) }
+                                        return true
+                                    }
+                            }
                         }
                         .padding()
                     }
@@ -27,6 +43,12 @@ struct BoardView: View {
             .navigationTitle("SoundTablet")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { if model.transportStyle == .toolbar { TransportToolbar(model: model) } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(arranging ? "Done" : "Arrange") { withAnimation { arranging.toggle() } }
+                        .disabled(model.activeBoard == nil)
+                }
+            }
             .toolbar {
                 Button("Defaults", systemImage: "gearshape") { model.showingDefaults = true }
                 Button("Import", systemImage: "square.and.arrow.down") { importing = true }

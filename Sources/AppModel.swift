@@ -389,6 +389,14 @@ struct SyncConfig: Sendable {
         await persist(bid)
     }
 
+    func moveTrackToEnd(_ id: Track.ID) async {
+        guard let bid = boardID(of: id), let bi = boards.firstIndex(where: { $0.id == bid }),
+              let from = boards[bi].tracks.firstIndex(where: { $0.id == id }) else { return }
+        let t = boards[bi].tracks.remove(at: from)
+        boards[bi].tracks.append(t)
+        await persist(bid)
+    }
+
     /// Moves a button to another board: files are copied first and the originals removed only after both boards are saved.
     func moveTrack(_ id: Track.ID, toBoard target: Board.ID) async {
         guard let src = boardID(of: id), src != target, boards.contains(where: { $0.id == target }), var t = track(id) else { return }
