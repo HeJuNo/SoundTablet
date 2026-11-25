@@ -113,4 +113,6 @@ xcrun simctl launch "$UDID" "$BUNDLE_ID" -seedDemo YES -transportStyle toolbar -
 sleep 4
 xcrun simctl io "$UDID" screenshot "$OUT/$COMMIT-tile-paused.png" >/dev/null
 xcrun simctl terminate "$UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
+# 1x: simctl captures at the device scale; scale the PNGs down to logical points (1206 px / 3 = 402).
+for f in "$OUT"/*.png; do sips --resampleWidth 402 "$f" >/dev/null; done
 echo "Fertig: $OUT"
