@@ -397,6 +397,17 @@ struct SyncConfig: Sendable {
         await persist(bid)
     }
 
+    /// Moves a button one place earlier (negative) or later; used by VoiceOver in Arrange mode.
+    func moveTrack(_ id: Track.ID, by offset: Int) async {
+        guard let bid = boardID(of: id), let bi = boards.firstIndex(where: { $0.id == bid }),
+              let from = boards[bi].tracks.firstIndex(where: { $0.id == id }) else { return }
+        let to = min(max(from + offset, 0), boards[bi].tracks.count - 1)
+        guard to != from else { return }
+        let t = boards[bi].tracks.remove(at: from)
+        boards[bi].tracks.insert(t, at: to)
+        await persist(bid)
+    }
+
     /// Moves a button to another board: files are copied first and the originals removed only after both boards are saved.
     func moveTrack(_ id: Track.ID, toBoard target: Board.ID) async {
         guard let src = boardID(of: id), src != target, boards.contains(where: { $0.id == target }), var t = track(id) else { return }

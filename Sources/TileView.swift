@@ -27,6 +27,9 @@ struct TileView: View {
         Group {
             if arranging {
                 tileContent
+                    .accessibilityAction(named: "Move earlier") { Task { await model.moveTrack(track.id, by: -1) } }
+                    .accessibilityAction(named: "Move later") { Task { await model.moveTrack(track.id, by: 1) } }
+                    .accessibilityAction(named: "Move to end") { Task { await model.moveTrackToEnd(track.id) } }
             } else {
                 tileContent
                     .contextMenu { menuItems }
@@ -130,7 +133,7 @@ struct TileView: View {
         .accessibilityValue(([missing ? "Audio file missing" : isPlaying ? "Playing" : isPaused ? "Paused" : "Stopped"]
             + Self.icons(track.settings, hasAutomations: !track.automations.isEmpty).filter(\.on).map(\.name)
             + (track.playedAt != nil ? ["Already played"] : [])).joined(separator: ", "))
-        .accessibilityHint(arranging ? "Drag to reorder" : "")
+        .accessibilityHint(arranging ? "Drag to reorder, or use Move earlier, Move later or Move to end" : "")
     }
 
     @ViewBuilder private var menuItems: some View {

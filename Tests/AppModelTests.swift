@@ -124,6 +124,33 @@ import UIKit
         #expect(m.playing == [b.id])
     }
 
+    @Test func pendingResumeNeverFiresAfterStopAll() async throws {
+        let (m, _) = try makeModel()
+        let (a, _) = try await twoTracks(m)
+        m.doubleTapWindow = .milliseconds(50)
+        m.tap(a.id); m.tap(a.id)                                // play, pause
+        try await Task.sleep(for: .milliseconds(120))
+        m.tap(a.id)                                             // schedules resume
+        m.stopAll()
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(!m.playing.contains(a.id) && m.paused.isEmpty)
+        #expect(m.engine.activeVoiceCount == 0)
+    }
+
+    @Test func pendingResumeNeverFiresAfterDelete() async throws {
+        let (m, _) = try makeModel()
+        let (a, _) = try await twoTracks(m)
+        m.doubleTapWindow = .milliseconds(50)
+        m.tap(a.id); m.tap(a.id)                                // play, pause
+        try await Task.sleep(for: .milliseconds(120))
+        m.tap(a.id)                                             // schedules resume
+        await m.deleteTrack(a.id)
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(!m.playing.contains(a.id) && m.paused.isEmpty)
+        #expect(m.track(a.id) == nil)
+        #expect(m.engine.activeVoiceCount == 0)
+    }
+
     @Test func tappingAnotherButtonResetsPausedTrack() async throws {
         let (m, _) = try makeModel()
         let (a, b) = try await twoTracks(m)
@@ -224,6 +251,18 @@ import UIKit
         #expect(m.boards[0].tracks.map(\.id) == [ids[1], ids[2], ids[0]])
         let (m2, _) = try makeModel(store: store); await m2.load()
         #expect(m2.boards[0].tracks.map(\.id) == [ids[1], ids[2], ids[0]])
+    }
+
+    @Test func moveTrackByOffsetPersistsOrder() async throws {
+        let (m, store) = try makeModel()
+        await m.addBoard(name: "Show"); await m.importTracks([try makeTone(), try makeTone(), try makeTone()])
+        let ids = m.boards[0].tracks.map(\.id)
+        await m.moveTrack(ids[2], by: -1)
+        #expect(m.boards[0].tracks.map(\.id) == [ids[0], ids[2], ids[1]])
+        await m.moveTrack(ids[0], by: -1)                       // already first: no-op
+        #expect(m.boards[0].tracks.map(\.id) == [ids[0], ids[2], ids[1]])
+        let (m2, _) = try makeModel(store: store); await m2.load()
+        #expect(m2.boards[0].tracks.map(\.id) == [ids[0], ids[2], ids[1]])
     }
 
     @Test func moveBoardPersistsOrder() async throws {
