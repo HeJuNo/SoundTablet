@@ -23,6 +23,7 @@ struct SoundTabletApp: App {
                     await model.syncNow()
                     if let d = DemoScreen.current {  // screenshot script only
                         model.editingTrackID = model.activeBoard?.tracks.first { $0.name == "Loop Demo" }?.id
+                            ?? model.activeBoard?.tracks.first?.id  // seeded boards have no Loop Demo
                         model.showingDefaults = d == "defaults"
                         if d == "defaults" || d == "boardedit" { model.editingTrackID = nil }
                         if d == "boardedit" { model.editingBoardID = model.activeBoardID }

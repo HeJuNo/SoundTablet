@@ -77,7 +77,7 @@ struct AudioEditorView: View {
             Toggle(isOn: Binding(get: { t.settings.loop }, set: { v in remember(t); model.edit(trackID) { $0.settings.loop = v } })) {
                 Label("Loop", systemImage: "repeat")
             }
-            .toggleStyle(.button).buttonStyle(.bordered)
+            .toggleStyle(.button).buttonStyle(.bordered).tint(.primary)  // accent text on grey is only ~3.6:1
             Spacer()
             TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !playing)) { _ in
                 Text("\(LoopDetector.clock(position)) / \(LoopDetector.clock(duration))")
@@ -259,7 +259,7 @@ struct AudioEditorView: View {
                 HStack(spacing: 10) { editActions }
                 VStack(spacing: 10) { editActions }
             }
-            .buttonStyle(.glass).controlSize(.large).labelStyle(.titleAndIcon)
+            .buttonStyle(.bordered).tint(.primary).controlSize(.large).labelStyle(.titleAndIcon)
         }
     }
 

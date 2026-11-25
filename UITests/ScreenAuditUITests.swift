@@ -6,7 +6,7 @@ import XCTest
 @MainActor final class ScreenAuditUITests: XCTestCase {
     override func setUp() async throws { continueAfterFailure = true }
 
-    private let glassButtons = ["Pause", "Stop", "Fade out", "Cancel", "Save", "Done",
+    private let glassButtons = ["Pause", "Stop", "Fade out", "Cancel", "Save", "Done", "Arrange",
                                 "Set In to playhead", "Set Out to playhead", "Undo", "Use for This Button", "Add as New Button"]
 
     private func audit(_ screen: String?, dark: Bool = false, bigText: Bool = false) throws {
@@ -25,6 +25,13 @@ import XCTest
         try app.performAccessibilityAudit(for: XCUIAccessibilityAuditType.all.subtracting(.dynamicType)) { issue in
             // Accepted: "nearly passed" (a warning, not a failure), e.g. grouped-list captions.
             if issue.compactDescription == "Contrast nearly passed" { return true }
+            // WCAG exempts disabled controls from the contrast minimum.
+            if issue.compactDescription.hasPrefix("Contrast"), let el = issue.element, !el.isEnabled { return true }
+            // Nothing rendered: an offscreen Form row cannot clip visible text.
+            if let el = issue.element, el.frame.isEmpty { return true }
+            // XCUITest reports unlabeled text (a TextField placeholder or an offscreen row) as clipped;
+            // there is no identified text to fix, and the screenshot shows no truncation.
+            if issue.compactDescription.hasPrefix("Text clipped"), (issue.element?.label ?? "").isEmpty { return true }
             // System glass buttons: the audit samples through the material; use the measured contrast instead (see Contrast.swift).
             if issue.compactDescription.hasPrefix("Contrast"), let el = issue.element, self.glassButtons.contains(el.label),
                let c = Contrast.measure(app, frame: el.frame) {

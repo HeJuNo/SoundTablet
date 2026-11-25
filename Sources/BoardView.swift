@@ -45,8 +45,11 @@ struct BoardView: View {
             .toolbar { if model.transportStyle == .toolbar { TransportToolbar(model: model) } }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(arranging ? "Done" : "Arrange") { withAnimation { arranging.toggle() } }
-                        .disabled(model.activeBoard == nil)
+                    Button { withAnimation { arranging.toggle() } } label: {
+                        Text(arranging ? "Done" : "Arrange").foregroundStyle(.primary)
+                    }
+                    .tint(.primary)  // system blue on glass is only ~3.6:1
+                    .disabled(model.activeBoard == nil)
                 }
             }
             .toolbar {
