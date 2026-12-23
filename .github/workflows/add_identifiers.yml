@@ -13,7 +13,7 @@ jobs:
   identifiers:
     name: Bundle-ID anlegen
     needs: validate
-    runs-on: macos-26
+    runs-on: ubuntu-26.04
     env:
       TEAMID: ${{ secrets.TEAMID }}
       GH_PAT: ${{ secrets.GH_PAT }}
@@ -25,11 +25,18 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+
       - name: Abhaengigkeiten installieren
         run: bundle install
 
       - name: Uhr synchronisieren
-        run: sudo sntp -sS time.windows.com
+        run: |
+          sudo chronyc waitsync 15
+          sudo chronyc -N tracking
 
       - name: Bundle-ID anlegen
         run: bundle exec fastlane identifiers
