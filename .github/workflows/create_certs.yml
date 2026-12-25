@@ -1,92 +1,143 @@
-name: 3. Zertifikate erstellen
-run-name: Zertifikate erstellen (${{ github.ref_name }})
+name: 3. Create Certificates
+run-name: Create Certificates (${{ github.ref_name }})
 
-on:
-  workflow_dispatch:
-  workflow_call:
+on: [workflow_call, workflow_dispatch]
 
 env:
   TEAMID: ${{ secrets.TEAMID }}
   GH_PAT: ${{ secrets.GH_PAT }}
+  GH_TOKEN: ${{ secrets.GH_PAT }}
   MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
   FASTLANE_KEY_ID: ${{ secrets.FASTLANE_KEY_ID }}
   FASTLANE_ISSUER_ID: ${{ secrets.FASTLANE_ISSUER_ID }}
   FASTLANE_KEY: ${{ secrets.FASTLANE_KEY }}
   BUNDLE_ID: ${{ vars.BUNDLE_ID }}
+  FASTLANE_SKIP_UPDATE_CHECK: true
 
 jobs:
   validate:
-    name: Secrets pruefen
+    name: Validate
     uses: ./.github/workflows/validate_secrets.yml
     secrets: inherit
 
+
   create_certs:
-    name: Zertifikate
+    name: Certificates
     needs: validate
     runs-on: ubuntu-26.04
     outputs:
       new_certificate_needed: ${{ steps.set_output.outputs.new_certificate_needed }}
+
     steps:
-      - uses: actions/checkout@v5
+      # Checks-out the repo
+      - name: Checkout Repo
+        uses: actions/checkout@v5
 
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.4'
 
-      - name: Abhaengigkeiten installieren
+      # Install project dependencies
+      - name: Install Project Dependencies
         run: bundle install
 
-      - name: Uhr synchronisieren
+      # Patch Fastlane Match to not print tables
+      - name: Patch Match Tables
         run: |
-          sudo chronyc waitsync 15
-          sudo chronyc -N tracking
-
-      - name: Zertifikat und Profil erstellen/aktualisieren
-        run: bundle exec fastlane certs || true
-
-      - name: Gueltigkeit des Zertifikats pruefen
-        run: bundle exec fastlane check_and_renew_certificates
-
-      - name: Ergebnis auswerten
-        id: set_output
-        run: |
-          FILE="${{ github.workspace }}/fastlane/new_certificate_needed.txt"
-          STATUS=$( [ -f "$FILE" ] && tr -d '\r\n' < "$FILE" || echo false )
-          echo "new_certificate_needed=$STATUS" >> "$GITHUB_OUTPUT"
-          ENABLE=$(echo "${{ vars.ENABLE_NUKE_CERTS }}" | tr '[:upper:]' '[:lower:]')
-          if [ "$STATUS" = "true" ] && [ "$ENABLE" != "true" ]; then
-            echo "::error::Kein gueltiges Distribution-Zertifikat. Automatische Erneuerung ist aus – Variable ENABLE_NUKE_CERTS=true setzen und erneut starten."
+          TABLE_PRINTER_PATH=$(bundle exec ruby -e 'puts Gem::Specification.find_by_name("fastlane").gem_dir')/match/lib/match/table_printer.rb
+          if [ -f "$TABLE_PRINTER_PATH" ]; then
+            sed -i.bak "/puts(Terminal::Table.new(params))/d" "$TABLE_PRINTER_PATH"
+          else
+            echo "table_printer.rb not found"
             exit 1
           fi
 
-  nuke_certs:
-    name: Zertifikate erneuern
-    needs: [validate, create_certs]
-    runs-on: ubuntu-26.04
-    if: ${{ (needs.create_certs.outputs.new_certificate_needed == 'true' && vars.ENABLE_NUKE_CERTS == 'true') || vars.FORCE_NUKE_CERTS == 'true' }}
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Set up Ruby
-        uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: '3.4'
-
-      - name: Abhaengigkeiten installieren
-        run: bundle install
-
-      - name: Uhr synchronisieren
+      - name: Sync clock
         run: |
           sudo chronyc waitsync 15
           sudo chronyc -N tracking
-
-      - name: Alte Zertifikate widerrufen
-        run: bundle exec fastlane nuke_certs
-
-      - name: Neues Zertifikat erstellen
-        run: bundle exec fastlane certs
-
-      - name: Hinweis
+      
+      # Create or update Distribution certificate and provisioning profiles
+      - name: Check and create or update Distribution certificate and profiles if needed
+        id: certs
         run: |
-          echo "::warning::Alle Distribution-Zertifikate wurden widerrufen und neu erstellt. Andere Apps aus demselben Match-Secrets nutzen beim naechsten Build automatisch das neue Zertifikat. Bestehende TestFlight-Builds funktionieren weiter."
+          echo "Running Fastlane certs lane..."
+          # Continue on errors without annotating an exit code; set_output fails the job if no renewal follows
+          if bundle exec fastlane certs; then
+            echo "certs_failed=false" >> $GITHUB_OUTPUT
+          else
+            echo "certs_failed=true" >> $GITHUB_OUTPUT
+          fi
+      - name: Check Distribution certificate and launch Nuke certificates if needed
+        run: bundle exec fastlane check_and_renew_certificates
+        id: check_certs
+
+      - name: Set output and annotations based on Fastlane result
+        id: set_output
+        run: |
+          CERT_STATUS_FILE="${{ github.workspace }}/fastlane/new_certificate_needed.txt"
+          ENABLE_NUKE_CERTS=$(echo "${{ vars.ENABLE_NUKE_CERTS }}" | tr '[:upper:]' '[:lower:]')
+          FORCE_NUKE_CERTS=$(echo "${{ vars.FORCE_NUKE_CERTS }}" | tr '[:upper:]' '[:lower:]')
+          
+          if [ -f "$CERT_STATUS_FILE" ]; then
+            CERT_STATUS=$(cat "$CERT_STATUS_FILE" | tr -d '\n' | tr -d '\r') # Read file content and strip newlines
+            echo "new_certificate_needed: $CERT_STATUS"
+            echo "new_certificate_needed=$CERT_STATUS" >> $GITHUB_OUTPUT
+          else
+            echo "Certificate status file not found. Defaulting to false."
+            echo "new_certificate_needed=false" >> $GITHUB_OUTPUT
+          fi
+          # Check if ENABLE_NUKE_CERTS is not set to true when certs are valid
+          if [ "$CERT_STATUS" != "true" ] && [ "$ENABLE_NUKE_CERTS" != "true" ]; then
+            echo "::notice::🔔 Automated renewal of certificates is disabled because the repository variable ENABLE_NUKE_CERTS is not set to 'true'."
+          fi
+          # Check if ENABLE_NUKE_CERTS is not set to true when certs are not valid
+          if [ "$CERT_STATUS" = "true" ] && [ "$ENABLE_NUKE_CERTS" != "true" ]; then
+            echo "::error::❌ No valid distribution certificate found. Automated renewal of certificates was skipped because the repository variable ENABLE_NUKE_CERTS is not set to 'true'."
+            exit 1
+          fi
+          # Check if FORCE_NUKE_CERTS is set to true
+          if [ "$FORCE_NUKE_CERTS" = "true" ]; then
+            echo "::warning::‼️ Nuking of certificates was forced because the repository variable FORCE_NUKE_CERTS is set to 'true'."
+          fi
+          # Fail if the certificate setup failed and no renewal will replace it
+          if [ "${{ steps.certs.outputs.certs_failed }}" = "true" ] && [ "$CERT_STATUS" != "true" ] && [ "$FORCE_NUKE_CERTS" != "true" ]; then
+            echo "::error::❌ Fastlane Match could not use the Distribution certificate in your Match-Secrets repository, and automated renewal will not run because another valid certificate exists. Delete https://github.com/${{ github.repository_owner }}/Match-Secrets and run the action again."
+            exit 1
+          fi
+  # Nuke Certs if needed, and if the repository variable ENABLE_NUKE_CERTS is set to 'true', or if FORCE_NUKE_CERTS is set to 'true', which will always force certs to be nuked
+  nuke_certs:
+      name: Nuke certificates
+      needs: [validate, create_certs]
+      runs-on: ubuntu-26.04
+      if: ${{ (needs.create_certs.outputs.new_certificate_needed == 'true' && vars.ENABLE_NUKE_CERTS == 'true') || vars.FORCE_NUKE_CERTS == 'true' }}
+      steps:
+        - name: Output from step id 'check_certs'
+          run: echo "new_certificate_needed=${{ needs.create_certs.outputs.new_certificate_needed }}"
+
+        - name: Checkout repository
+          uses: actions/checkout@v5
+
+        - name: Set up Ruby
+          uses: ruby/setup-ruby@v1
+          with:
+            ruby-version: '3.4'
+
+        - name: Install dependencies
+          run: bundle install
+
+        - name: Run Fastlane nuke_certs
+          run: |
+            set -e # Set error immediately after this step if error occurs
+            bundle exec fastlane nuke_certs
+        - name: Recreate Distribution certificate after nuking
+          run: |
+            set -e # Set error immediately after this step if error occurs
+            bundle exec fastlane certs
+        - name: Add success annotations for nuke and certificate recreation
+          if: ${{ success() }}
+          run: |
+            echo "::warning::⚠️ All Distribution certificates and TestFlight profiles have been revoked and recreated."
+            echo "::warning::❗️ If you have other apps being distributed by GitHub Actions / Fastlane / TestFlight that does not renew certificates automatically, please run the '3. Create Certificates' workflow for each of these apps to allow these apps to be built."
+            echo "::warning::✅ But don't worry about your existing TestFlight builds, they will keep working!"
